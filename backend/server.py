@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import UploadFile as StarletteUploadFile
 import os
 import asyncio
 import base64
@@ -35,7 +36,14 @@ from app_version import APP_NAME, APP_VERSION, APP_VERSION_LABEL
 from ws_close import close_ws_quietly, ws_client_gone
 from error_log import bind as bind_error_log, install_logging_handler, record_error
 from oi_lookup import prefer_newer_snapshot
-from oi_tracker import OITracker, INDICES, JsonLogFormatter, resolve_desk_ai, DEFAULT_SETTINGS
+from oi_tracker import (
+    OITracker,
+    INDICES,
+    JsonLogFormatter,
+    resolve_desk_ai,
+    DEFAULT_SETTINGS,
+    straddle_tracking_indices,
+)
 from poll_intervals import (
     clamp_straddle_poll_seconds,
     clamp_oi_poll_seconds,
@@ -68,6 +76,7 @@ import trade_journal as journal
 import trade_ledger as ledger
 import desk_guide as desk_guide_svc
 import desk_outside as desk_outside_svc
+import feedback_service as feedback_svc
 from fastapi import UploadFile, File, Form
 
 # cryptography import deferred inside _fernet() to reduce startup import cost
@@ -1053,9 +1062,7 @@ async def _straddle_sampler():
                 tracker.settings if tracker else None,
             )
 
-            enabled = tracker.settings.get("straddle_enabled_indices") if tracker else None
-            if not enabled:
-                enabled = STRADDLE_INDICES
+            enabled = straddle_tracking_indices(tracker.settings if tracker else {})
 
             if tracker.oi_session_open() and tracker:
                 svc = tracker._get_service() if hasattr(tracker, "_get_service") else None
@@ -2204,6 +2211,7 @@ async def get_settings(request: Request, reload: bool = Query(False)):
         if not data.get("mcx_desk_on"):
             enabled = without_paused_mcx(enabled, INDEX_CONFIG)
         data["enabled_indices"] = enabled
+        data["straddle_enabled_indices"] = list(enabled)
         known = []
         if db is not None:
             async for d in db.index_registry.find({"enabled": True}, {"_id": 1}):
@@ -2229,12 +2237,6 @@ async def update_settings(payload: SettingsIn, _admin: bool = Depends(require_ad
     patch = {k: v for k, v in payload.model_dump().items() if v is not None}
     if patch.get("sitewalkthrough_enabled") is True and await _get_maintenance_state():
         raise HTTPException(409, "Site walkthrough cannot be enabled while site maintenance is active")
-    if "mcx_desk_on" in patch:
-        try:
-            from universe import set_mcx_desk_available
-            set_mcx_desk_available(bool(patch["mcx_desk_on"]))
-        except Exception:
-            pass
     # Older clients may submit retired IDs alongside current selections; keep valid
     # values and let required-selection checks reject lists that contain no current IDs.
     _sanitize_settings_catalog_values(patch, fallback_empty=False)
@@ -2248,8 +2250,16 @@ async def update_settings(payload: SettingsIn, _admin: bool = Depends(require_ad
         if not patch["enabled_indices"]:
             raise HTTPException(400, "At least one tracked index is required")
         try:
-            from universe import without_paused_mcx
-            patch["enabled_indices"] = without_paused_mcx(patch["enabled_indices"], INDEX_CONFIG)
+            from universe import MCX_DESK_AVAILABLE, set_mcx_desk_available, without_paused_mcx
+            if "mcx_desk_on" in patch:
+                # Apply the requested toggle only while filtering this request;
+                # the live universe changes after the settings write succeeds.
+                set_mcx_desk_available(bool(patch["mcx_desk_on"]))
+            try:
+                patch["enabled_indices"] = without_paused_mcx(patch["enabled_indices"], INDEX_CONFIG)
+            finally:
+                if "mcx_desk_on" in patch:
+                    set_mcx_desk_available(MCX_DESK_AVAILABLE)
         except Exception:
             pass
         if not patch["enabled_indices"]:
@@ -2357,7 +2367,10 @@ async def update_settings(payload: SettingsIn, _admin: bool = Depends(require_ad
                 clean[str(k).upper()] = n
         patch["lot_sizes"] = clean
     out = await tracker.save_settings(patch)
-    return _sanitize_settings_catalog_values(dict(out))
+    result = dict(out)
+    if "enabled_indices" in patch:
+        result["straddle_enabled_indices"] = list(patch["enabled_indices"])
+    return _sanitize_settings_catalog_values(result)
 
 
 class IndexEnableIn(BaseModel):
@@ -3943,6 +3956,485 @@ async def error_log_purge(
     return {"ok": True, "deleted": deleted, "days": days, **stats}
 
 
+LEGAL_TERMS_SETTINGS_ID = "legal_terms"
+LEGAL_ACCEPTANCES_COLLECTION = "legal_terms_acceptances"
+FEEDBACK_COLLECTION = "user_feedback"
+FEEDBACK_ATTACHMENTS_COLLECTION = "user_feedback_attachments"
+INITIAL_TERMS_REVISION = "2026-11-23"
+TERMS_MAX_LENGTH = 50_000
+FEEDBACK_STATUSES = {"new", "in_review", "resolved"}
+
+
+class TermsAcceptIn(BaseModel):
+    revision: str
+
+
+class TermsMigrationIn(BaseModel):
+    revision: Literal["2026-11-08", "2026-11-23"]
+
+
+class TermsPublishIn(BaseModel):
+    content: str = Field(min_length=100, max_length=TERMS_MAX_LENGTH)
+
+
+class FeedbackAdminUpdateIn(BaseModel):
+    status: Literal["new", "in_review", "resolved"]
+    admin_reply: str = Field(default="", max_length=4000)
+
+
+async def _load_legal_terms():
+    if db is None:
+        raise HTTPException(503, "Terms service is unavailable")
+    try:
+        return await db.settings.find_one({"_id": LEGAL_TERMS_SETTINGS_ID}) or {}
+    except Exception as exc:
+        logger.exception("Could not load current Terms")
+        raise HTTPException(503, "Terms service is unavailable") from exc
+
+
+def _legal_terms_payload(doc: dict) -> dict:
+    return {
+        "revision": str(doc.get("revision") or INITIAL_TERMS_REVISION),
+        "revision_number": int(doc.get("revision_number") or 0),
+        "updated_at": doc.get("updated_at"),
+        "content": doc.get("content") or None,
+    }
+
+
+async def _terms_identity(request: Request):
+    admin = await _admin_from_request(request)
+    if admin:
+        return "admin:global", "admin", {"display_name": "Admin"}
+    member = await _member_session_from_request(request)
+    if member:
+        details = member.get("member") or {}
+        return (
+            f"member:{member['member_id']}",
+            "member",
+            {
+                "display_name": member.get("name") or "Member",
+                "email": member.get("email"),
+                "legacy_terms_revision": details.get("terms_revision") or details.get("terms_accepted_revision"),
+                "legacy_terms_accepted_at": details.get("terms_accepted_at"),
+            },
+        )
+    guest = await _guest_from_request(request)
+    if not guest:
+        raise HTTPException(401, "Sign in required")
+    guest_id = str(guest.get("_id") or "")
+    if not guest_id:
+        raise HTTPException(401, "Sign in required")
+    hashed_guest_id = hashlib.sha256(guest_id.encode("utf-8")).hexdigest()
+    return (
+        f"guest:{hashed_guest_id}",
+        "guest",
+        {
+            "display_name": guest.get("guest_name") or guest.get("name") or "Guest",
+            "legacy_terms_revision": guest.get("terms_revision"),
+            "legacy_terms_accepted_at": guest.get("terms_accepted_at"),
+        },
+    )
+
+
+@api_router.get("/legal/terms")
+async def get_legal_terms():
+    return _legal_terms_payload(await _load_legal_terms())
+
+
+@api_router.get("/legal/terms/status")
+async def get_legal_terms_status(
+    request: Request,
+    _who: str = Depends(require_desk_user),
+):
+    terms = _legal_terms_payload(await _load_legal_terms())
+    subject, role, identity = await _terms_identity(request)
+    try:
+        accepted = await db[LEGAL_ACCEPTANCES_COLLECTION].find_one({"_id": subject}) or {}
+    except Exception as exc:
+        logger.exception("Could not load Terms acceptance")
+        raise HTTPException(503, "Terms acceptance service is unavailable") from exc
+    accepted_revision = accepted.get("revision") or identity.get("legacy_terms_revision")
+    if (
+        not accepted
+        and terms["revision"] == INITIAL_TERMS_REVISION
+        and accepted_revision in {"2026-11-08", INITIAL_TERMS_REVISION}
+    ):
+        accepted_revision = INITIAL_TERMS_REVISION
+    has_previous_acceptance = bool(
+        accepted.get("accepted_at") or identity.get("legacy_terms_accepted_at")
+    )
+    return {
+        **terms,
+        "accepted": str(accepted_revision or "") == terms["revision"],
+        "accepted_revision": accepted_revision,
+        "has_previous_acceptance": has_previous_acceptance,
+        "notice_due": bool(
+            has_previous_acceptance
+            and str(accepted_revision or "") != terms["revision"]
+            and accepted.get("notified_revision") != terms["revision"]
+        ),
+        "role": role,
+    }
+
+
+@api_router.post("/legal/terms/migrate")
+async def migrate_legacy_terms_acceptance(
+    payload: TermsMigrationIn,
+    request: Request,
+    _who: str = Depends(require_desk_user),
+):
+    subject, _role, _identity = await _terms_identity(request)
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        await db[LEGAL_ACCEPTANCES_COLLECTION].update_one(
+            {"_id": subject},
+            {"$setOnInsert": {"revision": payload.revision, "accepted_at": now}},
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.exception("Could not migrate legacy Terms acceptance")
+        raise HTTPException(503, "Could not migrate Terms acceptance") from exc
+    return {"ok": True}
+
+
+@api_router.post("/legal/terms/accept")
+async def accept_legal_terms(
+    payload: TermsAcceptIn,
+    request: Request,
+    _who: str = Depends(require_desk_user),
+):
+    terms = _legal_terms_payload(await _load_legal_terms())
+    if payload.revision != terms["revision"]:
+        raise HTTPException(409, "Terms have changed. Reload the current version before accepting.")
+    subject, _role, _identity = await _terms_identity(request)
+    accepted_at = datetime.now(timezone.utc).isoformat()
+    try:
+        await db[LEGAL_ACCEPTANCES_COLLECTION].update_one(
+            {"_id": subject},
+            {"$set": {"revision": terms["revision"], "accepted_at": accepted_at}},
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.exception("Could not save Terms acceptance")
+        raise HTTPException(503, "Could not save Terms acceptance") from exc
+    return {"ok": True, "revision": terms["revision"], "accepted_at": accepted_at}
+
+
+@api_router.post("/legal/terms/notified")
+async def mark_legal_terms_notice_seen(
+    payload: TermsAcceptIn,
+    request: Request,
+    _who: str = Depends(require_desk_user),
+):
+    terms = _legal_terms_payload(await _load_legal_terms())
+    if payload.revision != terms["revision"]:
+        raise HTTPException(409, "Terms have changed. Reload the current version.")
+    subject, _role, _identity = await _terms_identity(request)
+    try:
+        await db[LEGAL_ACCEPTANCES_COLLECTION].update_one(
+            {"_id": subject},
+            {"$set": {"notified_revision": terms["revision"]}},
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.exception("Could not save Terms update notice state")
+        raise HTTPException(503, "Could not save Terms notice state") from exc
+    return {"ok": True, "revision": terms["revision"]}
+
+
+@api_router.put("/admin/legal/terms")
+async def publish_legal_terms(
+    payload: TermsPublishIn,
+    _admin: bool = Depends(require_admin),
+):
+    if db is None:
+        raise HTTPException(503, "Terms service is unavailable")
+    content = payload.content.strip()
+    if len(content) < 100:
+        raise HTTPException(400, "Terms must contain at least 100 characters.")
+    current = await _load_legal_terms()
+    if content == current.get("content"):
+        return {**_legal_terms_payload(current), "changed": False}
+    revision_number = int(current.get("revision_number") or 0) + 1
+    now = datetime.now(timezone.utc)
+    revision = f"{now.date().isoformat()}-{revision_number}"
+    updated = {
+        "content": content,
+        "revision": revision,
+        "revision_number": revision_number,
+        "updated_at": now.isoformat(),
+    }
+    try:
+        await db.settings.update_one(
+            {"_id": LEGAL_TERMS_SETTINGS_ID},
+            {"$set": updated},
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.exception("Could not publish updated Terms")
+        raise HTTPException(503, "Could not publish updated Terms") from exc
+    return {**updated, "changed": True}
+
+
+async def _feedback_identity(request: Request):
+    admin = await _admin_from_request(request)
+    if admin:
+        return "admin:global", "admin", {"display_name": "Admin", "account_email": None}
+    member = await _member_session_from_request(request)
+    if member:
+        return (
+            f"member:{member['member_id']}",
+            "member",
+            {
+                "display_name": member.get("name") or "Member",
+                "account_email": member.get("email"),
+            },
+        )
+    guest = await _guest_from_request(request)
+    if not guest:
+        raise HTTPException(401, "Sign in required")
+    guest_id = str(guest.get("_id") or "")
+    if not guest_id:
+        raise HTTPException(401, "Sign in required")
+    owner_id = "guest:" + hashlib.sha256(guest_id.encode("utf-8")).hexdigest()
+    return owner_id, "guest", {
+        "display_name": guest.get("guest_name") or guest.get("name") or "Guest",
+        "account_email": None,
+    }
+
+
+def _feedback_response(doc: dict) -> dict:
+    return {
+        "id": str(doc.get("_id") or ""),
+        "category": doc.get("category"),
+        "platform": doc.get("platform"),
+        "description": doc.get("description"),
+        "rating": doc.get("rating"),
+        "contact_email": doc.get("contact_email"),
+        "status": doc.get("status", "new"),
+        "admin_reply": doc.get("admin_reply") or "",
+        "created_at": doc.get("created_at"),
+        "updated_at": doc.get("updated_at"),
+        "submitter_name": doc.get("submitter_name"),
+        "submitter_role": doc.get("submitter_role"),
+        "account_email": doc.get("account_email"),
+        "attachments": [
+            {"id": str(row.get("id") or ""), "filename": row.get("filename"), "content_type": row.get("content_type")}
+            for row in (doc.get("attachments") or [])
+        ],
+    }
+
+
+@api_router.post("/feedback")
+async def submit_feedback(
+    request: Request,
+    category: str = Form(...),
+    platform: str = Form(...),
+    description: str = Form(...),
+    rating: Optional[str] = Form(None),
+    contact_email: Optional[str] = Form(None),
+    _who: str = Depends(require_desk_user),
+):
+    if db is None:
+        raise HTTPException(503, "Feedback service is unavailable")
+    try:
+        submission = feedback_svc.normalize_feedback(
+            category, platform, description, rating, contact_email,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    form_data = await request.form()
+    file_values = form_data.getlist("files")
+    if any(not isinstance(value, StarletteUploadFile) for value in file_values):
+        raise HTTPException(400, "Each attachment must be a file.")
+    uploads = file_values
+    if len(uploads) > feedback_svc.MAX_ATTACHMENTS:
+        raise HTTPException(400, "Attach up to 3 files.")
+    owner_id, role, identity = await _feedback_identity(request)
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    try:
+        recent_count = await db[FEEDBACK_COLLECTION].count_documents({
+            "owner_id": owner_id,
+            "created_at": {"$gte": cutoff},
+        })
+    except Exception as exc:
+        logger.exception("Could not check feedback submission limit")
+        raise HTTPException(503, "Feedback service is unavailable") from exc
+    if recent_count >= 3:
+        raise HTTPException(429, "You have reached the feedback limit. Please try again later.")
+
+    feedback_id = secrets.token_urlsafe(18)
+    attachment_rows = []
+    stored_attachment_ids = []
+    try:
+        for upload in uploads:
+            if upload.size is not None and upload.size > feedback_svc.MAX_ATTACHMENT_BYTES:
+                raise HTTPException(400, "Each attachment must be 10 MB or smaller.")
+            raw = await upload.read(feedback_svc.MAX_ATTACHMENT_BYTES + 1)
+            try:
+                metadata = feedback_svc.validate_attachment(upload.filename or "attachment", raw)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            attachment_id = secrets.token_urlsafe(18)
+            # Keep binary data separate so feedback metadata remains well below Mongo's BSON limit.
+            await db[FEEDBACK_ATTACHMENTS_COLLECTION].insert_one({
+                "_id": attachment_id,
+                "feedback_id": feedback_id,
+                "owner_id": owner_id,
+                "filename": metadata["filename"],
+                "content_type": metadata["content_type"],
+                "size": metadata["size"],
+                "data": raw,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+            stored_attachment_ids.append(attachment_id)
+            attachment_rows.append({
+                "id": attachment_id,
+                "filename": metadata["filename"],
+                "content_type": metadata["content_type"],
+            })
+        now = datetime.now(timezone.utc).isoformat()
+        doc = {
+            "_id": feedback_id,
+            "owner_id": owner_id,
+            "submitter_role": role,
+            "submitter_name": identity["display_name"],
+            "account_email": identity.get("account_email"),
+            **submission,
+            "status": "new",
+            "admin_reply": "",
+            "attachments": attachment_rows,
+            "created_at": now,
+            "updated_at": now,
+        }
+        await db[FEEDBACK_COLLECTION].insert_one(doc)
+    except HTTPException:
+        if stored_attachment_ids:
+            await db[FEEDBACK_ATTACHMENTS_COLLECTION].delete_many({"_id": {"$in": stored_attachment_ids}})
+        raise
+    except Exception as exc:
+        if stored_attachment_ids:
+            await db[FEEDBACK_ATTACHMENTS_COLLECTION].delete_many({"_id": {"$in": stored_attachment_ids}})
+        logger.exception("Could not save user feedback")
+        raise HTTPException(503, "Could not save feedback. Please retry.") from exc
+    return _feedback_response(doc)
+
+
+@api_router.get("/feedback/mine")
+async def list_my_feedback(
+    request: Request,
+    _who: str = Depends(require_desk_user),
+):
+    if db is None:
+        raise HTTPException(503, "Feedback service is unavailable")
+    owner_id, _role, identity = await _feedback_identity(request)
+    try:
+        rows = await db[FEEDBACK_COLLECTION].find(
+            {"owner_id": owner_id},
+            {"_id": 1, "category": 1, "platform": 1, "description": 1, "rating": 1, "contact_email": 1,
+             "status": 1, "admin_reply": 1, "created_at": 1, "updated_at": 1, "attachments": 1},
+        ).sort("created_at", -1).limit(100).to_list(length=100)
+    except Exception as exc:
+        logger.exception("Could not load user feedback")
+        raise HTTPException(503, "Feedback service is unavailable") from exc
+    return {
+        "items": [_feedback_response(row) for row in rows],
+        "account_email": identity.get("account_email"),
+    }
+
+
+@api_router.get("/admin/feedback")
+async def list_feedback_for_admin(
+    status: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=200),
+    _admin: bool = Depends(require_admin),
+):
+    if db is None:
+        raise HTTPException(503, "Feedback service is unavailable")
+    if status and status not in FEEDBACK_STATUSES:
+        raise HTTPException(400, "Unknown feedback status.")
+    query = {"status": status} if status else {}
+    try:
+        rows = await db[FEEDBACK_COLLECTION].find(query).sort("created_at", -1).limit(limit).to_list(length=limit)
+    except Exception as exc:
+        logger.exception("Could not load Admin feedback")
+        raise HTTPException(503, "Feedback service is unavailable") from exc
+    return {"items": [_feedback_response(row) for row in rows]}
+
+
+@api_router.patch("/admin/feedback/{feedback_id}")
+async def update_feedback_for_admin(
+    feedback_id: str,
+    payload: FeedbackAdminUpdateIn,
+    _admin: bool = Depends(require_admin),
+):
+    if db is None:
+        raise HTTPException(503, "Feedback service is unavailable")
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        result = await db[FEEDBACK_COLLECTION].update_one(
+            {"_id": feedback_id},
+            {"$set": {
+                "status": payload.status,
+                "admin_reply": payload.admin_reply.strip(),
+                "updated_at": now,
+            }},
+        )
+    except Exception as exc:
+        logger.exception("Could not update Admin feedback")
+        raise HTTPException(503, "Could not update feedback") from exc
+    if not result.matched_count:
+        raise HTTPException(404, "Feedback not found.")
+    try:
+        doc = await db[FEEDBACK_COLLECTION].find_one({"_id": feedback_id})
+    except Exception as exc:
+        logger.exception("Could not reload updated feedback")
+        raise HTTPException(503, "Could not reload feedback") from exc
+    return _feedback_response(doc)
+
+
+@api_router.get("/feedback/{feedback_id}/attachments/{attachment_id}")
+async def get_feedback_attachment(
+    feedback_id: str,
+    attachment_id: str,
+    request: Request,
+    _who: str = Depends(require_desk_user),
+):
+    if db is None:
+        raise HTTPException(503, "Feedback service is unavailable")
+    owner_id, role, _identity = await _feedback_identity(request)
+    try:
+        doc = await db[FEEDBACK_COLLECTION].find_one(
+            {"_id": feedback_id},
+            {"owner_id": 1, "attachments.id": 1},
+        )
+    except Exception as exc:
+        logger.exception("Could not authorize feedback attachment read")
+        raise HTTPException(503, "Feedback service is unavailable") from exc
+    if not doc or (role != "admin" and doc.get("owner_id") != owner_id):
+        raise HTTPException(404, "Attachment not found.")
+    if attachment_id not in {str(row.get("id")) for row in (doc.get("attachments") or [])}:
+        raise HTTPException(404, "Attachment not found.")
+    try:
+        attachment = await db[FEEDBACK_ATTACHMENTS_COLLECTION].find_one({
+            "_id": attachment_id,
+            "feedback_id": feedback_id,
+        })
+    except Exception as exc:
+        logger.exception("Could not load feedback attachment")
+        raise HTTPException(503, "Feedback service is unavailable") from exc
+    if not attachment:
+        raise HTTPException(404, "Attachment not found.")
+    return Response(
+        content=attachment["data"],
+        media_type=attachment["content_type"],
+        headers={
+            "Content-Disposition": "attachment",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @api_router.get("/config")
 async def get_config(request: Request):
     s = dict(_live_settings())
@@ -3983,7 +4475,7 @@ async def get_config(request: Request):
         **cas_iep_config(),
         "enabled_indices": enabled,
         "mcx_desk_on": bool(s.get("mcx_desk_on")),
-        "straddle_enabled_indices": [i for i in (s.get("straddle_enabled_indices", STRADDLE_INDICES) or []) if i in enabled],
+        "straddle_enabled_indices": [i for i in straddle_tracking_indices(s) if i in enabled],
         "alert_enabled_indices": [i for i in (s.get("alert_enabled_indices") or []) if i in enabled] or s.get("alert_enabled_indices"),
         "visible_pages": s.get("visible_pages"),
         "admin_visible_pages": s.get("admin_visible_pages") if is_admin else [],
@@ -8915,6 +9407,7 @@ class MemberPasswordSignupIn(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     confirm_password: str = Field(min_length=8, max_length=128)
     accepted_terms: bool = False
+    terms_revision: Optional[str] = Field(default=None, min_length=1, max_length=64)
     attribution: Optional[dict] = None
 
     @field_validator("first_name", "last_name", mode="before")
@@ -8952,6 +9445,9 @@ async def member_password_signup(payload: MemberPasswordSignupIn, request: Reque
         raise HTTPException(503, "Database unavailable")
     if not payload.accepted_terms:
         raise HTTPException(400, "Accept the Terms & Disclaimers to create an account")
+    terms = _legal_terms_payload(await _load_legal_terms())
+    if payload.terms_revision != terms["revision"]:
+        raise HTTPException(409, "Terms have changed. Review the current Terms before signing up.")
     if payload.password != payload.confirm_password:
         raise HTTPException(400, "Passwords do not match")
 
@@ -8991,7 +9487,7 @@ async def member_password_signup(payload: MemberPasswordSignupIn, request: Reque
         "created_at": now_iso,
         "last_login_at": now_iso,
         "terms_accepted_at": now_iso,
-        "terms_revision": "2026-11-08",
+        "terms_revision": terms["revision"],
         "preferences": normalize_member_preferences(
             None, membership_config.get("preference_defaults")
         ),

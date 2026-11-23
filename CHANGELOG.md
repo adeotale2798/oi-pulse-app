@@ -1,5 +1,83 @@
 # Changelog
 
+## V23.07 — 2026-11-23
+
+Use red for weekends, indigo for NSE holidays, and sky blue for special
+sessions. Color economic calendar items by their criticality: critical red,
+high orange, medium amber, and low slate.
+
+## V23.06 — 2026-11-23
+
+Make the Events and Index Risk shortcuts restore user-hidden dashboard pages
+before navigating, and report when a page is unavailable instead of silently
+ignoring the request. Distinguish weekends, NSE holidays, and economic events
+in the calendar, show multiple entries per date, and add a filterable directory
+of past and upcoming records.
+
+## V23.05 — 2026-11-23
+
+Publish current About-panel release notes through V23.05. Keep Error Log
+loading and failure states from appearing as an empty database, and make the
+monthly Events calendar scroll within the Dashboard viewport.
+
+## V23.04 — 2026-11-23
+
+Replace the stacked Admin Settings configuration, Terms, and feedback panels
+with top-level section buttons that show one section at a time.
+
+## V23.03 — 2026-11-23
+
+Render Market Intel article links as validated clickable links instead of raw
+HTML. Present StrikLenz Terms headings clearly without interpreting HTML.
+Replace the separate Events lists with a navigable monthly calendar combining
+NSE holidays and economic events. Fetch up to 25 strikes on each side of ATM
+so the ±20/±25 chart filters contain the requested data.
+
+## V23.02 — 2026-11-23
+
+Persist all current Admin desk controls, and keep failed MongoDB settings writes
+from appearing applied in memory. Report unavailable persistence explicitly for
+Global Markets configuration. Improve feedback with category cards, accessible
+star ratings, and account-email prefill while keeping ratings private. Add
+page-specific canonical/social metadata for legal pages and crawl guidance.
+
+## V23.01 — 2026-11-23
+
+Prevent the Admin carry brief from describing an overnight hold as sized when
+session OI is missing or incomplete for enabled indices. Improve dashboard
+overflow-tab and panel accessibility, including active-page semantics in More,
+and keep the local-development bypass warning clear of the mobile navigation.
+
+## V23.00 — 2026-11-23
+
+Make Terms revisions Admin-editable and persist each authenticated user's
+acceptance; first-time users must accept once, while returning users receive
+one in-app notice when a newer revision is published. Add account feedback
+submission with optional validated image/PDF attachments, private submission
+history, and an Admin inbox with status and reply controls. Correct monthly
+expiry dates shifted by full-market holidays, refresh Straddle history for all
+enabled indices, and include all enabled indices in Desk AI's OI summary. Remove
+the Admin onboarding guide and weekday-focused "Rule-Based Read" presentation.
+Refine the Terms acceptance dialog with clearer hierarchy, a more prominent
+shield icon, and responsive reading and consent controls.
+
+## V22.04 — 2026-11-23
+
+Add a role-aware, dismissible getting-started guide to the live desk. It explains
+the shared publisher OI feed versus caller-owned broker books, offers only
+role-authorized setup actions, and persists dismissal separately by role. On
+medium-width desktop viewports, the secondary panel now starts closed unless
+the user has an explicit saved preference, keeping the primary desk usable.
+
+## V22.03 — 2026-11-23
+
+Add a mandatory Welcome to StrikLenz Terms & Disclaimer gate after member,
+Google, or guest authentication and before the desk renders. The modal restates
+the informational-data and trading-risk boundaries, requires an explicit
+checkbox, provides a full Terms link, and permits only an authenticated
+sign-out on decline. Acceptance is revision-stamped in browser storage, while
+the existing legal pages now show their current V22.03 publication date.
+
 ## V22.02 — 2026-11-09
 
 Keep the existing left-side StrikLenz market visual and restyle the right-side

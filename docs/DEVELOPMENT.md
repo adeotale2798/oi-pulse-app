@@ -15,6 +15,35 @@ screens, long-press the tab. Choose **Hide** to remove it from the current
 dashboard layout. The trailing **+** menu restores hidden pages. Keep this
 interaction available in both desktop and mobile tab bars.
 
+### Events calendar
+
+The Events page uses a month-navigable calendar. Dates combine the current
+NSE holiday list (including Admin-uploaded years) with the curated economic
+calendar; selecting a marked day shows all entries for that date. Within the
+Dashboard, the calendar panel scrolls independently so its full month and
+selected-day details remain reachable on short screens. Weekends are red,
+NSE holidays are indigo, and special sessions are blue. Economic events use
+criticality colors: critical red, high orange, medium amber, and low slate.
+A bottom directory filters the full historical and upcoming event/holiday
+records. The Events tile's calendar shortcut restores a user-hidden Events tab
+before opening it;
+if the page is disabled by account access settings, the shortcut explains why
+it cannot open rather than silently doing nothing.
+
+### Admin Settings sections
+
+Admin Settings places Configuration, Terms & disclosures, and User feedback
+behind top-level section buttons. Only the selected section is displayed; the
+configuration Save action appears only while Configuration is selected.
+
+The authenticated live dashboard shows a dismissible, role-aware getting-started
+guide on its main page. Its browser-local dismissal is scoped by role, and its
+actions must respect Admin-only configuration and member/guest Positions
+entitlements. Do not mount the guide in the anonymous `/sitewalkthrough`; its
+fixtures and public-demo notice are a separate experience. The resizable
+secondary panel is opt-in by default below 1280px, but an explicit saved choice
+must remain respected.
+
 ### Public product walkthrough
 
 The `/sitewalkthrough` route is an anonymous preview of the actual Dashboard,
@@ -56,6 +85,24 @@ shown in the original left-side login visual using the limited public
 `/tickers`, `/public/login-preview/oi`, and `/market/status` endpoints. That
 preview must never fall back to fictional walkthrough values or request private
 account data; it should label unavailable/stale data honestly.
+
+Admin Settings owns the published Terms text and revision. Acceptance is stored
+against the durable member ID or a one-way digest of the guest session ID;
+never mark a newer Terms revision accepted just because a user saw the update
+toast. The initial gate is blocking only for accounts with no recorded
+acceptance. Returning users who accepted an earlier revision get one
+non-blocking in-app notice per published revision.
+
+The authenticated `/account/feedback` page is available to members and active
+guests, and the same account/profile menu links to it. Keep feedback ownership
+checks server-side: user reads and downloads must be limited to their own
+submission, while list/update operations in Admin Settings require Admin auth.
+Store attachment bytes separately from feedback metadata to stay within
+MongoDB's document limit; enforce the three-file, 10 MB, and content-signature
+limits on the server, not only in the browser. The form may prefill an editable
+contact address from the caller's own account email and collect an optional
+private 1–5 rating; never publish those ratings as reviews or search metadata
+without a separate explicit opt-in and compliance review.
 
 ### Interactive subscription plan details
 
@@ -397,7 +444,7 @@ Public vs desk book: guests never see publisher positions, journal, or header To
 2. Reuse `universe`, `holidays`, payoff helpers.
 3. Keep `data-testid`s.
 4. Run the nearest tests.
-5. **Admin configuration first.** For any interval, hours, threshold, page tick, or other tunable: search `DEFAULT_SETTINGS` / SettingsModal / `POST /settings` before hardcoding. Wire UI, sampler, REST, WS, and countdowns to the saved value (clamp only to the allowed range, never a tighter secret cap).
+5. **Admin configuration first.** For any interval, hours, threshold, page tick, or other tunable: keep `SettingsIn`, the `OITracker.save_settings` allowlist, SettingsModal payload, and focused persistence tests aligned. Persist to Mongo before publishing the new in-memory value so a failed write cannot appear saved. Wire UI, sampler, REST, WS, and countdowns to the saved value (clamp only to the allowed range, never a tighter secret cap).
 
 ## Protected live-data checklist
 

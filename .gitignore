@@ -18,6 +18,10 @@ node_modules/
 
 # Testing
 /coverage
+**/coverage/
+**/htmlcov/
+**/.coverage
+**/.coverage.*
 
 # Next.js
 /.next/

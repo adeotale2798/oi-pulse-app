@@ -114,7 +114,7 @@ examples, never a member's private alert history.
 | POST | `/admin/upload/events/refresh` | Admin-only: fetch, validate, and replace the NSE event calendar from its three-month CSV export |
 | GET | `/auth/google/login-url` | Google OAuth URL; browser validates one-time state before exchange |
 | POST | `/auth/google/exchange` | Verified Google identity → durable member session |
-| POST | `/auth/signup` | Admin-enabled member signup with first name, last name, email, password, and required Terms acceptance; creates a Basic member session |
+| POST | `/auth/signup` | Admin-enabled member signup with first name, last name, email, password, and the current Terms revision; creates a Basic member session |
 | POST | `/auth/password-login` | Existing member email/password authentication; generic invalid-credential response and auth rate limit |
 | POST | `/auth/local-test-login` | Local development only; configured test members, loopback requests only |
 | GET | `/kite/user/status` | Caller-owned broker status; Pro status includes a masked API-key hint, credential-save time, and the member's locked Zerodha identity |
@@ -141,6 +141,17 @@ examples, never a member's private alert history.
 | GET | `/admin/membership-analytics?days=7` or `?from=YYYY-MM-DD&to=YYYY-MM-DD` | Admin-only membership growth, signup funnel, active plan mix, observed paid-cohort retention/attrition, acquisition labels, estimated MRR, and signed-provider revenue data with monthly reconciliation totals; period billing/checkout reads are date-bounded in India Standard Time, cohort conversion is scoped to the selected signup cohort, and processing time/record counts are returned for capacity monitoring |
 | GET | `/admin/members/{id}/audit` | Admin-only redacted audit history for a member |
 | GET/PATCH | `/admin/members*` | Admin-only subscriber management; `GET /admin/members?member_id=...` loads one targeted member; overrides/suspensions do not delete member-owned data |
+| GET | `/legal/terms` | Public current Terms content and revision |
+| GET | `/legal/terms/status` | Authenticated account's accepted revision and whether a one-time update notice is due |
+| POST | `/legal/terms/accept` | Authenticated account accepts only the current revision |
+| POST | `/legal/terms/migrate` | Authenticated migration of the two historical browser/signup acceptance revisions |
+| POST | `/legal/terms/notified` | Records that the authenticated account was shown the current update notice |
+| PUT | `/admin/legal/terms` | Admin publishes a bounded Terms revision; unchanged content does not create a new revision |
+| POST | `/feedback` | Authenticated member/guest submits private feedback with optional up to three PNG/JPEG/WebP/PDF attachments |
+| GET | `/feedback/mine` | Authenticated account reads only its own submissions and Admin replies, plus its own account email for the editable feedback-form default |
+| GET | `/feedback/{id}/attachments/{attachment_id}` | Owner or Admin downloads one validated attachment |
+| GET | `/admin/feedback` | Admin-only feedback inbox, optionally filtered by status |
+| PATCH | `/admin/feedback/{id}` | Admin updates status and optional user-visible reply |
 
 Email/password accounts are usable immediately after signup; an outbound email
 provider is not configured, so email verification and password-reset email are
@@ -153,6 +164,24 @@ reminders are currently in-account only; no outbound email provider is
 configured. Cancellation optionally records one fixed category in the Admin
 audit without free-text notes. Members can resume a still-pending hosted
 checkout when Razorpay returns its checkout URL.
+
+The current Terms text and its numbered revisions are stored in Admin
+Settings. First-time authenticated users must accept the current revision;
+acceptance is attached to the durable member identity or the guest session
+identity. A previously accepted revision is never silently upgraded. When a
+new version is published, a returning user gets one in-app notice with a link
+to review it; the update notice itself does not block the desk.
+
+Signed-in members and guests can submit private feedback from the account
+profile menu or `/account/feedback`. The form offers an accessible optional
+1–5 star rating and prefills an editable contact email from the authenticated
+account when available. Ratings remain private feedback; they are not published
+as reviews or search-ranking structured data. Each user can read only their own
+submissions; Admin can filter the inbox, change status, and add a reply visible
+to that user. Attachment bytes are stored separately from feedback metadata,
+limited to three files of 10 MB each, and accepted only for PNG, JPEG, WebP, or
+PDF signatures. Attachments are returned as downloads with content sniffing
+disabled. Feedback and attachment records currently have no automatic TTL.
 
 Publisher credentials remain the source for shared OI and market pages. A Pro
 member's encrypted app key, secret, and daily access token are stored against
@@ -205,7 +234,7 @@ turns it back on.
 | GET | `/status` | Provider-neutral feed mode (`live`/`offline`) and health for desk users; Admin retains broker diagnostics, market hours, and `app_version` |
 | GET | `/admin/indices` `/search` `/inspect` | Admin: registry + Kite discovery |
 | POST | `/admin/indices/sync` `{name}/enable` `{name}/disable` | Admin: dump refresh + toggle (keeps history) |
-| GET | `/settings` / POST `/settings` | Admin settings (enabled indices, alert windows, market close, trade-cycle persistence, etc.) |
+| GET | `/settings` / POST `/settings` | Admin desk settings (enabled indices, weekday dashboard defaults, lot sizes, suggestion visibility, alert windows, market close, trade-cycle persistence, etc.) |
 | GET | `/public/login-preview/oi` | Public login preview: current NIFTY OI at a limited set of nearby strikes; no history |
 | GET | `/oi/{index}` | Latest snapshot (desk user; page visibility and plan entitlement enforced) |
 | GET | `/oi/{index}/change` | Current vs N-minutes-ago + multi-window deltas (desk user; page visibility and plan entitlement enforced) |

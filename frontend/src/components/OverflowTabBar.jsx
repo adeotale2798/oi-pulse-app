@@ -328,7 +328,9 @@ export default function OverflowTabBar({
               <button
                 type="button"
                 role="tab"
+                id={`dashboard-tab-${t.v}`}
                 aria-selected={t.v === value}
+                aria-controls={`dashboard-panel-${t.v}`}
                 data-testid={`tab-${t.v}`}
                 draggable={canReorder}
                 onDragStart={(e) => onDragStart(e, t.v)}
@@ -349,12 +351,33 @@ export default function OverflowTabBar({
             </TabHideContextMenu>
           ))}
 
-          {overflow.length > 0 && (
+          {/* Preserve the selected tab's label/selection semantics while it is in More. */}
+          {activeInOverflow && (
+            <button
+              type="button"
+              role="tab"
+              id={`dashboard-tab-${value}`}
+              aria-selected="true"
+              aria-controls={`dashboard-panel-${value}`}
+              data-testid={`tab-selected-overflow-${value}`}
+              tabIndex={0}
+              onClick={() => onTabClick(value)}
+              onKeyDown={(event) => onTabKeyDown(event, value)}
+              className="sr-only focus:not-sr-only focus:absolute focus:z-[50] focus:rounded-sm focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500 dark:focus:bg-slate-900"
+            >
+              {overflow.find((tab) => tab.v === value)?.l || value}
+            </button>
+          )}
+        </div>
+
+        {overflow.length > 0 && (
           <div className="relative shrink-0 z-20">
             <button
               ref={moreBtnRef}
               type="button"
               data-testid="tab-more"
+              aria-label="More dashboard pages"
+              aria-controls={menuOpen ? "tab-more-menu" : undefined}
               onClick={() => {
                 setMenuOpen((v) => {
                   if (!v) placeMenu();
@@ -375,6 +398,7 @@ export default function OverflowTabBar({
               <div
                 ref={menuPanelRef}
                 role="menu"
+                id="tab-more-menu"
                 data-testid="tab-more-menu"
                 className="fixed z-[240] min-w-[11rem] overflow-hidden rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
                 style={{ top: menuPos.top, left: menuPos.left }}
@@ -430,7 +454,6 @@ export default function OverflowTabBar({
             )}
           </div>
           )}
-        </div>
 
         {hasHiddenTabs && (
           <div ref={hiddenPagesWrapRef} className="relative z-30 shrink-0">

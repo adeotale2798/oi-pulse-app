@@ -11,10 +11,13 @@ Primary database name comes from `DB_NAME` (env). Key collections:
 | `kite_underlyings` | Compact search cache from the daily Kite instruments dump |
 | `admin_audit` | Admin enable/disable (and similar) with previous/new state |
 | `alerts` | Shared server-side OI reversal / pressure alerts; prior-day records are removed at 09:00 IST |
-| `straddle_samples` | ATM straddle time series; uses the quote's source timestamp, accepts only recent OI fallback snapshots, and avoids persisting the same fallback timestamp more than once |
+| `straddle_samples` | ATM straddle time series for every enabled index; uses the quote's source timestamp, accepts only recent OI fallback snapshots, and avoids persisting the same fallback timestamp more than once |
 | `market_memory_events` / `market_memory_state` | Level interactions and latest per-index memory state, captured from existing OI snapshots |
 | `credentials` | Encrypted Kite API key/secret/token vault (`_id: kite`) |
-| `settings` | Admin settings, public access flag (`open`, `require_approval`, expiry), configurable public-entry auth wait (5–60 seconds), password hash, sidebar notes, `mcx_desk_on`, Market Intelligence ingest/retention, `telegram_prefs` (alert filters + Fernet `bot_token_enc` + `chat_id`), `adr_prefs` (Twelve Data Fernet `api_key_enc`, poll/alerts), and landing-page config including the Admin-refreshed sanitized plan-demo snapshot |
+| `settings` | Admin settings, public access flag (`open`, `require_approval`, expiry), configurable public-entry auth wait (5–60 seconds), password hash, sidebar notes, `mcx_desk_on`, Market Intelligence ingest/retention, `telegram_prefs` (alert filters + Fernet `bot_token_enc` + `chat_id`), `adr_prefs` (Twelve Data Fernet `api_key_enc`, poll/alerts), landing-page config including the Admin-refreshed sanitized plan-demo snapshot, and current editable Terms content/revision (`_id: legal_terms`) |
+| `legal_terms_acceptances` | Per-member, per-guest-session, or Admin Terms acceptance revision and timestamp; update-notice revision is tracked separately so new revisions can be announced once without silently changing acceptance |
+| `user_feedback` | Member/guest issue reports, category, platform, description, submitter account email when available, optional private rating/contact email, Admin status/reply, and attachment metadata; ownership is the authenticated member ID or a one-way digest of the guest session ID |
+| `user_feedback_attachments` | Feedback image/PDF bytes stored outside the metadata document; up to 3 files of 10 MB each, accepted by content signature and served as downloads. No automatic TTL is configured. |
 | `adr_universe` | Admin-editable Indian ADR list (company, NSE symbol, US ticker, sector, ratio) |
 | `adr_observations` | Twelve Data quote snapshots (time series; pruned with snapshot retention, latest kept) |
 | `adr_latest` | Last successful observation per ADR (survives a failed poll) |
@@ -140,7 +143,7 @@ Kite Connect ──► OITracker (asyncio poll) ──► oi_snapshots
 ```
 
 1. **Poll** — While the market is in session (regular hours or Muhurat / special session, or `FORCE_ALWAYS_POLL`), tracker fetches option chain for each **enabled** index and selected expiry. Kite Connect does not expose a holiday/session-open endpoint; hours come from the NSE calendar plus a live quote last_trade_time check.
-2. **Normalize** — Snapshot includes spot, ATM, PCR, per-strike CE/PE OI, VIX when available, `timestamp` / `created_at`.
+2. **Normalize** — Snapshot includes spot, ATM, PCR, per-strike CE/PE OI, VIX when available, `timestamp` / `created_at`. The quote window includes at least 25 listed strikes above and below ATM so the dashboard's ±20/±25 filters have the requested data; a chain with fewer listed strikes naturally returns fewer rows.
 3. **Upsert** — Written to `oi_snapshots` with uniqueness on `(index, expiry, timestamp)`.
 4. **On demand** — Boot fetches OI for the **open index** only; other chips load when selected. FII/DII and impact fetch when that tile is opened. The Header and Positions page share one `/positions` poll during the cash session; Admin config controls its interval (1–3600 seconds, default 2). The interval is measured between request starts, not added after each response; in-flight requests are never duplicated. Index management **Search/Sync** loads the Kite name list — login and `/expiries` do not dump `kite.instruments()`. Auth 520/timeout does not sign you out.
    Dashboard info-tile dropdowns are mutually exclusive within each responsive row: opening Holiday, FII/DII, Events, or Index Impact closes the previously opened tile.
@@ -183,7 +186,7 @@ Refused on weekends/holidays so Friday’s last session is not wiped. Use when t
 | Active index / expiry | `Dashboard.jsx` | Drives chart + table; cache hydrated in `oiCacheRef` |
 | GEX snapshot | `Dashboard.jsx` + `sellCandidates.js` | Calculates at the OI snapshot time, using valid option legs within a fixed ±3% spot band and the configured contract lot size to avoid far-wing quote noise and stale multipliers. The displayed estimate can still change when the live snapshot changes. If that expiry has elapsed, it may show the prior valid snapshot from the same IST session and labels it as retained; it never carries an expiry fallback across sessions. |
 | Timeframe pills | Client | Re-request change window; does not re-fetch Kite |
-| Strike filter | Sidebar min/max or ATM ± N | `atmWindow` in `strikeRange.js`: ±N recenters on live ATM as spot moves; `"all"` is the full chain. Manual min/max stops follow until a ±N chip is picked. |
+| Strike filter | Sidebar min/max or ATM ± N | `atmWindow` in `strikeRange.js`: ±N recenters on live ATM as spot moves; `"all"` is the full fetched chain. Publisher snapshots fetch at least ±25 listed strikes so the ±20/±25 choices are not silently clipped by the server. Manual min/max stops follow until a ±N chip is picked. |
 | Compact mode | `localStorage.compact` | Default **on** for viewports ≤1280px (more chart, less chrome) |
 | Right panel | Hidden on ≤768px | Phones use full-width chart + Alerts tab/FAB |
 | Replay | `/history` + scrubber | Optional `jumpToTs` seeks closest snapshot (huge-shift bookmark in `localStorage`) |

@@ -1,6 +1,10 @@
 import asyncio
 from datetime import datetime, timezone
 
+import pytest
+from fastapi import HTTPException
+
+import server
 from global_markets import (
     INSTRUMENTS,
     configured_instruments,
@@ -12,7 +16,7 @@ from global_markets import (
     fetch_fmp_quotes,
     instrument_session_open,
 )
-from global_markets_api import _public_overview
+from global_markets_api import InstrumentConfigIn, _public_overview
 from market_memory import _levels
 
 
@@ -40,6 +44,21 @@ def test_public_global_overview_uses_provider_free_items_and_prefs_allowlist():
     assert result["prefs"] == {"enabled": True, "session_timeline_enabled": False}
 
 
+def test_global_markets_save_fails_explicitly_when_database_is_unavailable(monkeypatch):
+    monkeypatch.setattr(server, "db", None)
+    route = next(
+        route for route in server.api_router.routes
+        if route.path.endswith("/global-markets/config")
+        and "POST" in route.methods
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(route.endpoint(InstrumentConfigIn(), _admin=True))
+
+    assert error.value.status_code == 503
+    assert error.value.detail == "DB unavailable"
+
+
 def test_global_registry_keeps_provider_symbols_separate_from_display_symbols():
     eurusd = next(item for item in INSTRUMENTS if item["id"] == "eurusd")
     assert eurusd["displaySymbol"] == "EURUSD"
@@ -62,7 +81,7 @@ def test_global_market_session_gates_closed_venues():
     friday_after_close = datetime(2026, 7, 10, 21, 0, tzinfo=timezone.utc)
     assert not instrument_session_open(nasdaq, friday_after_close)
     assert instrument_session_open(crypto, friday_after_close)
-    assert normalize(nasdaq, None)["marketStatus"] == "CLOSED"
+    assert normalize(nasdaq, None, dt=friday_after_close)["marketStatus"] == "CLOSED"
 
 
 def test_global_instruments_are_opt_in_until_admin_enables_them():

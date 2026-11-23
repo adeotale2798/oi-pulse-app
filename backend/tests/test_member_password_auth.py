@@ -51,6 +51,11 @@ class FakeSessions:
         return SimpleNamespace(inserted_id=document["_id"])
 
 
+class FakeSettings:
+    async def find_one(self, query, *_args, **_kwargs):
+        return None
+
+
 def make_request():
     async def receive():
         return {"type": "http.request", "body": b"", "more_body": False}
@@ -73,6 +78,7 @@ def configure_auth(monkeypatch, membership=None):
     monkeypatch.setattr(server, "db", SimpleNamespace(
         members=members,
         member_sessions=sessions,
+        settings=FakeSettings(),
     ))
     monkeypatch.setattr(server, "_get_maintenance_state", lambda: asyncio.sleep(0, result=False))
     monkeypatch.setattr(server, "_load_platform_config", lambda: asyncio.sleep(0, result={
@@ -90,6 +96,7 @@ def signup_payload(**overrides):
         "password": "correct horse battery",
         "confirm_password": "correct horse battery",
         "accepted_terms": True,
+        "terms_revision": "2026-11-23",
         "attribution": {"utm_source": "newsletter"},
     }
     values.update(overrides)
@@ -111,7 +118,7 @@ def test_member_password_signup_stores_only_hash_and_starts_basic_session(monkey
     assert member["plan"] == "normal"
     assert member["password_hash"] != "correct horse battery"
     assert "password" not in member
-    assert member["terms_revision"] == "2026-11-08"
+    assert member["terms_revision"] == "2026-11-23"
     assert result["is_member"] is True
     assert result["email"] == "asha.rao@example.test"
     assert sessions.documents[0]["user_id"] == member["_id"]
@@ -197,6 +204,7 @@ def test_member_password_routes_create_and_reuse_one_member_account(monkeypatch)
         "password": "correct horse battery",
         "confirm_password": "correct horse battery",
         "accepted_terms": True,
+        "terms_revision": "2026-11-23",
     })
     login = client.post("/api/auth/password-login", json={
         "email": "ASHA@example.test",

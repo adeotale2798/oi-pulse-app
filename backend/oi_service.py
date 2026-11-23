@@ -35,7 +35,7 @@ def merge_index_config(extra: Optional[Dict[str, Dict[str, Any]]] = None) -> Dic
             "name": cfg.get("name") or uid,
             "step": int(cfg.get("step") or 50),
             "segment": cfg.get("segment") or "NFO-OPT",
-            "strikes_around_atm": int(cfg.get("strikes_around_atm") or 15),
+            "strikes_around_atm": max(25, int(cfg.get("strikes_around_atm") or 25)),
             "calendar": cfg.get("calendar") or "nse",
             "session_group": cfg.get("session_group") or ("mcx_non_agri" if str(cfg.get("segment") or "").upper().startswith("MCX") or quote_kind == "mcx_fut" else "nse"),
             "exchange": cfg.get("exchange"),
@@ -272,7 +272,8 @@ class KiteService:
         if "strike" in opt_df.columns:
             listed = [float(s) for s in opt_df["strike"].dropna().tolist()]
         step = infer_strike_step(listed, int(cfg.get("step") or 50))
-        n = int(cfg.get("strikes_around_atm") or 15)
+        # The client offers up to ±25; retain that full window in each polled snapshot.
+        n = max(25, int(cfg.get("strikes_around_atm") or 25))
         unique = sorted({round(float(s), 8) for s in listed})
         if unique:
             nearest_i = min(range(len(unique)), key=lambda i: abs(unique[i] - float(ltp)))

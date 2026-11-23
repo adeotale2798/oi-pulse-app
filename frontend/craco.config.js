@@ -97,6 +97,17 @@ let webpackConfig = {
       ...jestConfig,
       testMatch: ["<rootDir>/src/**/*.spec.js"],
       testRegex: undefined,
+      collectCoverageFrom: [
+        "<rootDir>/src/**/*.{js,jsx}",
+        "!<rootDir>/src/**/*.spec.js",
+        "!<rootDir>/src/**/*.test.js",
+        "!<rootDir>/src/setupTests.js",
+      ],
+      coverageThreshold: {
+        "./src/lib/expiryKind.js": {
+          lines: 100,
+        },
+      },
       moduleNameMapper: {
         ...jestConfig.moduleNameMapper,
         "^@/(.*)$": "<rootDir>/src/$1",

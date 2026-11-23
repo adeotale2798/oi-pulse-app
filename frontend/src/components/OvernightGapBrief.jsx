@@ -617,7 +617,7 @@ export default function OvernightGapBrief({
   const verdict = useMemo(
     () =>
       carryVerdict({
-        biases: biases.map((b) => b.bias).filter(Boolean),
+        biases: biases.map((b) => b.bias),
         events,
         giftPct,
         weekday: ist.weekday,
@@ -719,14 +719,19 @@ export default function OvernightGapBrief({
       ? "border-rose-500 bg-rose-50 dark:bg-rose-950/40 text-rose-950 dark:text-rose-100"
       : verdict.band === "REDUCE"
         ? "border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100"
-        : "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100";
+        : verdict.band === "CHECK_DATA"
+          ? "border-slate-400 bg-slate-50 dark:bg-slate-900/80 text-slate-900 dark:text-slate-100"
+          : "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100";
 
   const bandLabel =
     verdict.band === "DO_NOT_CARRY"
       ? "Do not hold overnight"
       : verdict.band === "REDUCE"
         ? "Reduce overnight size"
-        : "Overnight hold is sized";
+        : verdict.band === "CHECK_DATA"
+          ? "Check live OI data"
+          : "Overnight hold is sized";
+  const scoreLabel = verdict.band === "CHECK_DATA" ? "OI unavailable" : `${verdict.score}/100`;
 
   const title = "Hold overnight?";
   const dockHint = snapDockFromClientX(
@@ -771,7 +776,7 @@ export default function OvernightGapBrief({
         {!iconOnly && (
           <>
             <span>Overnight</span>
-            <span className="opacity-70 font-mono-data">{verdict.score}/100</span>
+            <span className="opacity-70 font-mono-data">{scoreLabel}</span>
             <Maximize2 className="w-3.5 h-3.5 opacity-70" />
           </>
         )}
@@ -880,7 +885,7 @@ export default function OvernightGapBrief({
           data-testid="overnight-gap-verdict"
         >
           <span className="font-semibold">{bandLabel}</span>
-          <span className="font-mono-data opacity-70">{verdict.score}/100</span>
+          <span className="font-mono-data opacity-70">{scoreLabel}</span>
         </div>
         <p className="leading-snug opacity-90" data-testid="overnight-gap-advice">
           {advice}

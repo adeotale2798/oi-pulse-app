@@ -173,10 +173,14 @@ async def save_instrument_config(db, rows: List[Dict[str, Any]]) -> List[Dict[st
     return await configured_instruments(db)
 
 
-def _status(item: Dict[str, Any], quote: Optional[Dict[str, Any]]) -> tuple[str, bool]:
+def _status(
+    item: Dict[str, Any],
+    quote: Optional[Dict[str, Any]],
+    dt: Optional[datetime] = None,
+) -> tuple[str, bool]:
     if item["session"] == "24/7":
         return "24/7", True
-    if not instrument_session_open(item):
+    if not instrument_session_open(item, dt):
         return "CLOSED", False
     explicit = (quote or {}).get("is_market_open")
     if explicit is True:
@@ -229,9 +233,13 @@ def instrument_session_open(item: Dict[str, Any], dt: Optional[datetime] = None)
     return False
 
 
-def normalize(item: Dict[str, Any], quote: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def normalize(
+    item: Dict[str, Any],
+    quote: Optional[Dict[str, Any]],
+    dt: Optional[datetime] = None,
+) -> Dict[str, Any]:
     quote = quote or {}
-    status, is_open = _status(item, quote)
+    status, is_open = _status(item, quote, dt)
     available = quote.get("last_price") is not None
     return {
         "id": item["id"], "symbol": item["displaySymbol"], "displayName": item["displayName"],

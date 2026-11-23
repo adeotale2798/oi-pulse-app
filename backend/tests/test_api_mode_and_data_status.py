@@ -782,7 +782,7 @@ def test_admin_settings_update_and_effect(monkeypatch):
         assert migrated_indices.status_code == 200, migrated_indices.text
         assert migrated_indices.json()["enabled_indices"] == ["NIFTY"]
         assert migrated_indices.json()["alert_enabled_indices"] == ["NIFTY"]
-        assert migrated_indices.json()["straddle_enabled_indices"] == ["SENSEX"]
+        assert migrated_indices.json()["straddle_enabled_indices"] == ["NIFTY"]
     finally:
         server.app.dependency_overrides.pop(server.require_admin, None)
 
@@ -812,7 +812,7 @@ def test_settings_reads_drop_retired_dashboard_page_ids(monkeypatch):
     assert data["admin_visible_pages"] == []
     assert data["enabled_indices"] == ["NIFTY"]
     assert data["alert_enabled_indices"] == ["NIFTY"]
-    assert "OLDINDEX" not in data["straddle_enabled_indices"]
+    assert data["straddle_enabled_indices"] == ["NIFTY"]
     assert data["weekday_dashboard_defaults"] == {"1": "NIFTY"}
     assert data["lot_sizes"] == {"NIFTY": 25}
     config = client.get("/api/config").json()

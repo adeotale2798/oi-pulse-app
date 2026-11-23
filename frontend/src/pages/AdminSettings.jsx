@@ -5,6 +5,8 @@ import { ArrowLeft, Save, Loader2, ChevronDown, ShieldCheck, KeyRound, IndianRup
 import "@/styles/landing.css";
 import OiPulseLogo from "@/components/OiPulseLogo";
 import { api } from "@/lib/api";
+import AdminLegalTermsEditor from "@/components/AdminLegalTermsEditor";
+import FeedbackCenter from "@/components/FeedbackCenter";
 import { brokerSafeText } from "@/lib/brokerCopy";
 import {
   PUBLIC_ENTRY_AUTH_TIMEOUT_DEFAULT_SECONDS,
@@ -25,6 +27,12 @@ function Field({ label, children, hint }) {
 }
 
 const inputCls = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100";
+
+const ADMIN_SETTINGS_PANELS = [
+  ["configuration", "Configuration"],
+  ["terms", "Terms & disclosures"],
+  ["feedback", "User feedback"],
+];
 
 const MEMBER_FEATURES = [
   { id: "oi_change", label: "OI Change", group: "Dashboard pages" },
@@ -71,6 +79,7 @@ export default function AdminSettings() {
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [openBroker, setOpenBroker] = useState(null);
+  const [activePanel, setActivePanel] = useState("configuration");
 
   useEffect(() => {
     let active = true;
@@ -259,6 +268,7 @@ export default function AdminSettings() {
       return;
     }
     setSaving(true);
+    let saveCompleted = false;
     try {
       const payload = {
         pricing: {
@@ -302,11 +312,14 @@ export default function AdminSettings() {
         public_entry_auth_timeout_seconds: authTimeoutSeconds,
       };
       await api.post("/admin/platform/config", payload);
-      toast.success("Settings saved");
+      saveCompleted = true;
       const { data } = await api.get("/admin/platform/config");
       setCfg(normalise(data));
+      toast.success("Settings saved");
     } catch (err) {
-      toast.error(err?.response?.data?.detail || "Save failed");
+      toast.error(saveCompleted
+        ? "Settings saved, but could not reload them. Refresh this page to confirm."
+        : err?.response?.data?.detail || "Save failed");
     } finally {
       setSaving(false);
     }
@@ -348,14 +361,47 @@ export default function AdminSettings() {
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <Link to="/dashboard" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"><ArrowLeft className="h-4 w-4" /> Dashboard</Link>
-            <button onClick={save} disabled={saving} className="slz-btn-primary inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold disabled:opacity-60">
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save
-            </button>
+            {activePanel === "configuration" && (
+              <button onClick={save} disabled={saving} className="slz-btn-primary inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold disabled:opacity-60">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save
+              </button>
+            )}
           </div>
         </div>
+        <nav className="border-t border-slate-200" aria-label="Admin settings sections">
+          <div className="mx-auto flex max-w-5xl gap-2 overflow-x-auto px-3 py-2 sm:px-5">
+            {ADMIN_SETTINGS_PANELS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                data-testid={`admin-settings-panel-${id}`}
+                aria-pressed={activePanel === id}
+                onClick={() => setActivePanel(id)}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  activePanel === id
+                    ? "bg-emerald-700 text-white"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </nav>
       </header>
 
       <main className="mx-auto max-w-5xl space-y-6 px-3 pt-4 sm:px-5 sm:pt-8">
+        <div data-testid="admin-settings-terms-content" hidden={activePanel !== "terms"}>
+          <AdminLegalTermsEditor />
+        </div>
+        <div data-testid="admin-settings-feedback-content" hidden={activePanel !== "feedback"}>
+          <FeedbackCenter admin compact />
+        </div>
+        <div
+          data-testid="admin-settings-configuration-content"
+          hidden={activePanel !== "configuration"}
+          className="space-y-6"
+        >
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
           <div>
             <h2 className="font-bold text-emerald-950">Member accounts</h2>
@@ -691,6 +737,7 @@ export default function AdminSettings() {
             ))}
           </div>
         </section>
+        </div>
       </main>
     </div>
   );

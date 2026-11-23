@@ -4,6 +4,95 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "23.07",
+    date: "2026-11-23",
+    user: [
+      "Weekend closures, NSE holidays, and special sessions now have distinct colors.",
+      "Economic calendar colors now communicate critical, high, medium, and low impact.",
+    ],
+    admin: [
+      "Calendar severity colors use the economic-event impact ranking rather than event category.",
+    ],
+  },
+  {
+    version: "23.06",
+    date: "2026-11-23",
+    user: [
+      "See full calendar from the Events tile now restores the Events page if you had hidden it.",
+      "The Events calendar now highlights weekends, NSE holidays, and economic events separately, and shows all items for busy dates.",
+      "A filterable bottom directory includes past and upcoming economic events and NSE holidays.",
+      "Events and Index Risk shortcuts explain when a page is unavailable instead of silently doing nothing.",
+    ],
+    admin: [
+      "Calendar shortcuts restore eligible user-hidden dashboard tabs and respect account page access settings.",
+    ],
+  },
+  {
+    version: "23.05",
+    date: "2026-11-23",
+    user: [
+      "The Events calendar now scrolls inside the desk so every week and selected-day detail stays reachable on shorter screens.",
+      "The About panel now includes current release notes instead of stopping at an older release.",
+    ],
+    admin: [
+      "Error Log shows loading and unavailable states explicitly rather than reporting zero stored records before the API responds.",
+    ],
+  },
+  {
+    version: "23.04",
+    date: "2026-11-23",
+    user: [
+      "Admin Settings now uses top-level sections for Configuration, Terms & disclosures, and User feedback.",
+    ],
+    admin: [
+      "Only the selected Admin Settings section is shown; the Save action appears only in Configuration.",
+    ],
+  },
+  {
+    version: "23.03",
+    date: "2026-11-23",
+    user: [
+      "Market Intel article links are clickable, the Events page has a month calendar, and wider Open Interest strike ranges include the requested strikes.",
+    ],
+    admin: [
+      "Terms headings render safely without interpreting HTML; calendar dates combine NSE holidays with curated economic events.",
+    ],
+  },
+  {
+    version: "23.02",
+    date: "2026-11-23",
+    user: [
+      "Feedback is easier to submit with categories, accessible star ratings, and your account email prefilled.",
+      "Public legal pages include page-specific sharing and search metadata.",
+    ],
+    admin: [
+      "Admin configuration writes now report persistence failures clearly, and feedback ratings remain private.",
+    ],
+  },
+  {
+    version: "23.01",
+    date: "2026-11-23",
+    user: [
+      "The carry brief no longer describes an overnight hold as sized when session OI is incomplete.",
+      "Dashboard tabs and mobile navigation have clearer active-page behavior.",
+    ],
+    admin: [
+      "Incomplete enabled-index OI remains unavailable to the overnight sizing summary.",
+    ],
+  },
+  {
+    version: "23.00",
+    date: "2026-11-23",
+    user: [
+      "Terms acceptance, updated-Terms notices, private feedback, and monthly expiry handling are more reliable.",
+      "Straddle history and Desk AI market context now include every enabled index.",
+    ],
+    admin: [
+      "Terms are editable by Admin; new revisions prompt existing users once without silently changing their recorded acceptance.",
+      "Admin feedback inbox and status/reply controls are available in Admin Settings.",
+    ],
+  },
+  {
     version: "21.06",
     date: "2026-10-30",
     user: [

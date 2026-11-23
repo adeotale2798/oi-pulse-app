@@ -26,6 +26,7 @@ const AdminSubscriptions = lazy(() => import("@/pages/AdminSubscriptions"));
 const AdminMembershipAnalytics = lazy(() => import("@/pages/AdminMembershipAnalytics"));
 const PublicLegalPage = lazy(() => import("@/pages/PublicLegalPage"));
 const AccountSettings = lazy(() => import("@/pages/AccountSettings"));
+const FeedbackPage = lazy(() => import("@/pages/FeedbackPage"));
 const MemberJournal = lazy(() => import("@/pages/MemberJournal"));
 const KiteCallback = lazy(() => import("@/pages/KiteCallback"));
 const AboutAppModal = lazy(() => import("@/components/AboutAppModal"));
@@ -113,6 +114,7 @@ function AppRoutes({ isAdminHost }) {
               <Route path="/admin/membership-analytics" element={<AdminMembershipAnalytics />} />
               <Route path="/kite-callback" element={<KiteCallback />} />
               <Route path="/account" element={<AuthGate><AccountSettings /></AuthGate>} />
+              <Route path="/account/feedback" element={<AuthGate><FeedbackPage /></AuthGate>} />
               <Route path="/account/journal" element={<AuthGate><MemberJournal /></AuthGate>} />
               <Route
                 path="/dashboard/*"
@@ -138,6 +140,7 @@ function AppRoutes({ isAdminHost }) {
               <Route path="/admin/subscriptions" element={<AdminSubscriptions />} />
               <Route path="/admin/membership-analytics" element={<AdminMembershipAnalytics />} />
               <Route path="/account" element={<AuthGate><AccountSettings /></AuthGate>} />
+              <Route path="/account/feedback" element={<AuthGate><FeedbackPage /></AuthGate>} />
               <Route path="/account/journal" element={<AuthGate><MemberJournal /></AuthGate>} />
               <Route path="/kite-callback" element={<KiteCallback />} />
               <Route

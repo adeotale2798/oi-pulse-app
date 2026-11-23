@@ -7,6 +7,7 @@ import AlertsPanel from "@/components/AlertsPanel";
 import SuggestionBox from "@/components/SuggestionBox";
 import GuestBanner from "@/components/GuestBanner";
 import DeskStatusRail from "@/components/DeskStatusRail";
+import DeskQuickStart from "@/components/DeskQuickStart";
 import KiteMaintenanceBanner from "@/components/KiteMaintenanceBanner";
 import StrikeTable from "@/components/StrikeTable";
 import SentimentBar from "@/components/SentimentBar";
@@ -67,7 +68,7 @@ import { computeDealerGammaFromSnapshots, formatGexExposure } from "@/lib/sellCa
 import { yearsToExpiry } from "@/lib/blackScholes";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { PanelRightOpen, PanelLeftOpen, ChevronLeft, ChevronRight, Play, HelpCircle, Bell, Eye, EyeOff } from "lucide-react";
-import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent as RadixTabsContent } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -91,6 +92,11 @@ import { playForAlert, unlockSounds } from "@/lib/sounds";
 import { flushHiddenAlerts, surfaceAlert } from "@/lib/alertSurface";
 import { applyUploadedHolidays, isTradingDayIST, nextTradingDayIST, specialSessionOpenMinute, todayIST } from "@/lib/holidays";
 import { hugeShiftToastCopy, oiBoardAlertCopy, oiPctCopy, oiPressureCopy } from "@/lib/oiAlertCopy";
+import {
+  getDeskQuickStartAudience,
+  initialRightPanelOpen,
+  RIGHT_PANEL_WIDE_VIEWPORT_QUERY,
+} from "@/lib/dashboardLayout";
 
 import { DESK_IDS, INDEX_STEP, normalizeEnabledIndices, isMcxMajorId } from "@/lib/universe";
 import { pickIndexLtp, indexDayMove, shouldReplaceSpotQuote } from "@/lib/indexQuotes";
@@ -99,10 +105,21 @@ import { atmWindow } from "@/lib/strikeRange";
 import {
   HOME_PAGE,
   BOOT_VISIBLE_PAGES,
+  activateDashboardPage,
   memberFeatureAllowed,
   pageAllowed,
   sanitizePageList,
 } from "@/lib/dashboardPages";
+
+// The responsive tab bar owns trigger IDs, so panels label themselves against those stable IDs.
+const TabsContent = ({ value, ...props }) => (
+  <RadixTabsContent
+    {...props}
+    id={`dashboard-panel-${value}`}
+    aria-labelledby={`dashboard-tab-${value}`}
+    value={value}
+  />
+);
 
 const INDICES = DESK_IDS;
 const POLL_OPTIONS = [15000, 30000, 60000];
@@ -328,6 +345,7 @@ export default function Dashboard({ demoMode = false }) {
       && memberPreferences.overnight_position_risk_enabled !== false);
   const canReadPersonalPositions = !!authState.is_admin
     || (authState.is_member && memberFeatures.includes("positions"));
+  const quickStartRole = getDeskQuickStartAudience(authState, demoMode);
 
   useEffect(() => {
     setHiddenDashboardPages(authState.is_member
@@ -485,11 +503,18 @@ export default function Dashboard({ demoMode = false }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeAdminDialog, authState.is_admin, openAdminDialog]);
   const [rightPanelOpen, setRightPanelOpen] = useState(() => {
+    let savedValue = null;
     try {
-      const stored = localStorage.getItem("rightPanelOpen");
-      if (stored === "1" || stored === "0") return stored === "1";
-    } catch { /* noop */ }
-    try { return !window.matchMedia("(max-width: 767px)").matches; } catch { return true; }
+      savedValue = localStorage.getItem("rightPanelOpen");
+    } catch { /* Keep the responsive default when browser storage is unavailable. */ }
+    try {
+      return initialRightPanelOpen(
+        savedValue,
+        window.matchMedia(RIGHT_PANEL_WIDE_VIEWPORT_QUERY).matches,
+      );
+    } catch {
+      return initialRightPanelOpen(savedValue, true);
+    }
   });
   const [infoTilesOpen, setInfoTilesOpen] = useState(() => {
     try {
@@ -751,9 +776,7 @@ export default function Dashboard({ demoMode = false }) {
     else setDeskAiMobileOpen(false);
   }, [isMobile]);
 
-  // On phones, never keep the side panel open by default — it was leaving a narrow
-  // Alerts/Suggestion strip and a blank chart area.
-  // On desktop, respect the saved preference.
+  // The side panel stays opt-in on medium-width desks; saved user choices still win.
   const showRightPanel = isMobile
     ? false
     : rightPanelOpen;
@@ -980,7 +1003,7 @@ export default function Dashboard({ demoMode = false }) {
   );
 
   const updateHiddenDashboardPage = useCallback(async (pageId, hide) => {
-    if (!DASHBOARD_PAGE_IDS.has(pageId) || !tabOn(pageId)) return;
+    if (!DASHBOARD_PAGE_IDS.has(pageId) || !tabOn(pageId)) return false;
     const previous = hiddenDashboardPages;
     const next = normalizeHiddenDashboardPages(
       hide ? [...previous, pageId] : previous.filter((id) => id !== pageId),
@@ -990,18 +1013,19 @@ export default function Dashboard({ demoMode = false }) {
       .map((page) => page.v);
     if (hide && eligiblePageIds.every((id) => next.includes(id))) {
       toast.error("Keep at least one dashboard page visible");
-      return;
+      return false;
     }
 
     setHiddenDashboardPages(next);
     if (!authState.is_member) {
       try {
         localStorage.setItem(DASHBOARD_HIDDEN_PAGES_LS, JSON.stringify(next));
+        return true;
       } catch {
         setHiddenDashboardPages(previous);
         toast.error("Could not save your dashboard page choices");
+        return false;
       }
-      return;
     }
 
     setSavingHiddenPages(true);
@@ -1019,9 +1043,11 @@ export default function Dashboard({ demoMode = false }) {
           preferences: data.preferences,
         },
       }));
+      return true;
     } catch (error) {
       setHiddenDashboardPages(previous);
       toast.error(error?.response?.data?.detail || "Could not save your dashboard page choices");
+      return false;
     } finally {
       setSavingHiddenPages(false);
     }
@@ -1093,12 +1119,29 @@ export default function Dashboard({ demoMode = false }) {
     });
   }, []);
 
-  const openHolidaysTab = useCallback(() => {
-    if (tabOn("holidays")) setActiveTab("holidays");
-  }, [tabOn]);
-  const openIndexEventsTab = useCallback(() => {
-    if (tabOn("index-events")) setActiveTab("index-events");
-  }, [tabOn]);
+  const openDashboardPage = useCallback(async (pageId, label) => {
+    const enabled = tabOn(pageId);
+    const opened = await activateDashboardPage(pageId, {
+      enabled,
+      hiddenPages: hiddenDashboardPages,
+      revealPage: (id) => updateHiddenDashboardPage(id, false),
+      setActivePage: setActiveTab,
+    });
+    if (!enabled) {
+      toast.error(pagesReady
+        ? `${label} is not enabled for this account`
+        : "Dashboard access is still loading. Try again shortly.");
+    }
+    return opened;
+  }, [hiddenDashboardPages, pagesReady, tabOn, updateHiddenDashboardPage]);
+  const openHolidaysTab = useCallback(
+    () => openDashboardPage("holidays", "Events calendar"),
+    [openDashboardPage],
+  );
+  const openIndexEventsTab = useCallback(
+    () => openDashboardPage("index-events", "Index Risk events"),
+    [openDashboardPage],
+  );
   const showImpactTile = true;
 
   // Dark mode -> toggle html.dark class + persist
@@ -3073,6 +3116,16 @@ export default function Dashboard({ demoMode = false }) {
                     setChromeSlim(e.currentTarget.scrollTop > 64);
                   }}
                 >
+                {activeTab === HOME_PAGE && quickStartRole && (
+                  <DeskQuickStart
+                    key={quickStartRole}
+                    audience={quickStartRole}
+                    canOpenPositions={quickStartRole !== "admin" && tabOn("positions")}
+                    onOpenPositions={quickStartRole !== "admin" && tabOn("positions")
+                      ? () => setActiveTab("positions")
+                      : undefined}
+                  />
+                )}
                 {/* Directional summaries are Admin-only; shared OI measurements remain available to members. */}
                 {authState.is_admin && (dayBiasSummary || changeSummary) && (
                   <div className={`sticky top-0 z-30 ${!showRightPanel ? "max-w-[min(72rem,100%)] mx-auto w-full" : ""}`}>
@@ -3704,7 +3757,7 @@ export default function Dashboard({ demoMode = false }) {
                   )}
 
                   {(tabOn("holidays")) && (
-                    <TabsContent value="holidays" className="mt-0">
+                    <TabsContent value="holidays" className="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
                     <HolidaysTab />
                   </TabsContent>
                   )}
@@ -3819,6 +3872,7 @@ export default function Dashboard({ demoMode = false }) {
                       onClearAlerts={handleClearAlerts}
                       canClearAlerts={authState.is_admin}
                       activeIndex={activeIndex}
+                      enabledIndices={enabledIndices}
                       filteredCurrent={filteredCurrent}
                       current={current}
                       previous={previous}
@@ -3989,6 +4043,7 @@ export default function Dashboard({ demoMode = false }) {
         open={deskAiMobileOpen}
         onOpenChange={setDeskAiMobileOpen}
         activeIndex={activeIndex}
+        enabledIndices={enabledIndices}
         isAdmin={!!authState.is_admin}
         demoMode={demoMode}
         showDeskAi={effectiveDeskAiShow}

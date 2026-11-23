@@ -220,13 +220,6 @@ export default function SettingsModal({
     setSettings({ ...settings, alert_enabled_indices: Array.from(cur) });
   };
 
-  const toggleStraddleIndex = (idx) => {
-    const cur = new Set(settings.straddle_enabled_indices || []);
-    if (cur.has(idx)) cur.delete(idx);
-    else cur.add(idx);
-    setSettings({ ...settings, straddle_enabled_indices: Array.from(cur) });
-  };
-
   const toggleVisiblePage = (pageId) => {
     if (HARD_ADMIN_PAGES.has(pageId) || DASHBOARD_PAGES.find((page) => page.id === pageId)?.hardAdmin) return;
     const cur = new Set(Array.isArray(settings.visible_pages) ? settings.visible_pages : ALL_PAGE_IDS);
@@ -306,7 +299,6 @@ export default function SettingsModal({
         cooldown_seconds: settings.cooldown_seconds,
         compare_minutes: settings.compare_minutes,
         enabled_indices: enabledIndices,
-        straddle_enabled_indices: (settings.straddle_enabled_indices || []).filter((i) => knownIndexSet.has(i)),
         alert_enabled_indices: alertIndices,
         weekday_dashboard_defaults: settings.weekday_dashboard_defaults || { "0": "NIFTY", "1": "NIFTY", "2": "SENSEX", "3": "SENSEX", "4": "NIFTY" },
         lot_sizes: local.lotSize || {},
@@ -946,26 +938,9 @@ export default function SettingsModal({
                   </p>
                 </div>
 
-                <div>
-                  <Label className="text-xs uppercase tracking-wider text-slate-500 mb-2 block">
-                    Straddle Data — Tracked Indices
-                  </Label>
-                  <div className="space-y-1.5">
-                    {knownIndices.map((idx) => (
-                      <label
-                        key={idx}
-                        className="flex items-center gap-2 py-1 px-2 rounded-sm hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Checkbox
-                          data-testid={`straddle-enabled-${idx}`}
-                          checked={settings.straddle_enabled_indices?.includes(idx)}
-                          onCheckedChange={() => toggleStraddleIndex(idx)}
-                        />
-                        <span className="text-sm font-medium">{idx}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
+                <p className="text-xs leading-5 text-slate-500">
+                  Straddle history is collected automatically for every enabled index.
+                </p>
               </section>
           ) : null}
 

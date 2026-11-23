@@ -1,7 +1,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "@/lib/api";
-import { ABOUT_EVENT } from "@/lib/appVersion";
+import { ABOUT_EVENT, APP_VERSION_LABEL } from "@/lib/appVersion";
 import AboutAppModal from "./AboutAppModal";
 
 jest.mock("@/lib/api", () => ({
@@ -27,10 +27,10 @@ jest.mock("@/components/ui/dialog", () => {
 jest.mock("@/components/OiPulseLogo", () => () => null);
 jest.mock("@/lib/releaseNotes", () => ({
   RELEASE_NOTES: [{
-    version: "20.80",
-    date: "2026-10-29",
-    user: ["Example user change"],
-    admin: ["Example internal change"],
+    version: "23.07",
+    date: "2026-11-23",
+    user: ["Current release note"],
+    admin: ["Current internal note"],
   }],
 }));
 jest.mock("@/lib/brokerCopy", () => ({
@@ -64,7 +64,9 @@ describe("AboutAppModal access", () => {
 
     expect(container.querySelector('[data-testid="about-app-modal"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="about-release-notes"]')).not.toBeNull();
-    expect(container.textContent).toContain("Example internal change");
+    expect(container.textContent).toContain(APP_VERSION_LABEL);
+    expect(container.textContent).toContain("Current release note");
+    expect(container.textContent).toContain("Current internal note");
   });
 
   it.each(["Free", "Premium", "Pro"])("%s users keep the details panel closed", async () => {

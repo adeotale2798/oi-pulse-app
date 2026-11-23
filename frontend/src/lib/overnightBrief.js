@@ -280,6 +280,10 @@ export function sessionBiasFromSnapshots(current, sessionPrevious) {
  * Not a trade recommendation — a packaging of signals for "should I carry?".
  */
 export function carryVerdict({ biases = [], events = [], giftPct = null, weekday, vix = null }) {
+  // Session OI is the core evidence; do not imply a sized hold without any valid bias.
+  const hasOiEvidence = biases.length > 0 && biases.every(
+    (bias) => typeof bias?.bullish === "boolean" && Number.isFinite(bias.pct),
+  );
   const criticalEvents = events.filter((e) => e.impact === "critical" || e.type === "holiday");
   const highEvents = events.filter((e) => e.impact === "high");
   const indexImpacts = events.filter((e) => e.source === "index-impact");
@@ -366,6 +370,16 @@ export function carryVerdict({ biases = [], events = [], giftPct = null, weekday
     advice = holidayAdv;
   } else if (holidayAdv && band !== "CARRY_OK") {
     advice = `${advice} ${holidayAdv}`;
+  }
+
+  if (!hasOiEvidence) {
+    notes.push("Session OI evidence is missing or incomplete for enabled indices");
+    if (band === "CARRY_OK") {
+      band = "CHECK_DATA";
+      advice = "Session OI evidence is missing or incomplete for enabled indices. Verify current data before assessing overnight carry risk.";
+    } else {
+      advice = `${advice} Session OI evidence is missing or incomplete for enabled indices; verify the data before making a carry decision.`;
+    }
   }
 
   return { score, band, advice, notes, holidayAdvice: holidayAdv };

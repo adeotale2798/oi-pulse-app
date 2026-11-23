@@ -7,8 +7,9 @@ from fastapi import HTTPException
 from starlette.websockets import WebSocketDisconnect
 
 import market_hours
+import oi_tracker as oi_tracker_module
 import server
-from oi_tracker import OITracker
+from oi_tracker import OITracker, straddle_tracking_indices
 
 
 def _snapshot(timestamp):
@@ -110,6 +111,35 @@ def test_tracker_does_not_store_the_same_fallback_snapshot_repeatedly():
     asyncio.run(tracker._store_straddle_sample("NIFTY", _snapshot(timestamp)))
 
     assert collection.inserted == []
+
+
+def test_straddle_tracking_uses_every_enabled_index_not_legacy_toggle():
+    assert straddle_tracking_indices({
+        "enabled_indices": ["NIFTY", "SENSEX", "BANKNIFTY"],
+        "straddle_enabled_indices": ["NIFTY"],
+    }) == ["NIFTY", "SENSEX", "BANKNIFTY"]
+
+
+def test_seed_rolls_a_future_but_missing_holiday_expiry(monkeypatch):
+    class KiteService:
+        def list_expiries(self, index):
+            assert index == "NIFTY"
+            return ["2026-11-23", "2026-12-29"]
+
+    tracker = OITracker(SimpleNamespace())
+    tracker.mode = "kite"
+    tracker.kite_service = KiteService()
+    tracker.settings = {"enabled_indices": ["NIFTY"]}
+    tracker.selected_expiry = {"NIFTY": "2026-11-24"}
+    monkeypatch.setattr(
+        oi_tracker_module,
+        "now_ist",
+        lambda: datetime(2026, 11, 23, 10, 0, tzinfo=market_hours.IST),
+    )
+
+    asyncio.run(tracker.seed_default_expiries())
+
+    assert tracker.selected_expiry["NIFTY"] == "2026-11-23"
 
 
 @pytest.mark.parametrize("age_seconds, expected_error", [(0, False), (300, True)])

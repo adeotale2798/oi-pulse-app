@@ -5,7 +5,7 @@ import re
 from typing import Any, Optional
 
 from kite_positions import booked_pnl_from_kite_row  # noqa: F401 — canonical impl
-from expiry_kind import last_weekday_of_month, monthly_expiry_weekday
+from expiry_kind import monthly_expiry_date
 from universe import fno_name_alternation
 
 INDEXES = fno_name_alternation()
@@ -49,8 +49,7 @@ _COMPACT = re.compile(
 
 
 def _monthly_iso(idx: str, yyyy: int, month: int) -> str:
-    d = last_weekday_of_month(yyyy, month, monthly_expiry_weekday(idx))
-    return d.isoformat()
+    return monthly_expiry_date(yyyy, month, idx).isoformat()
 
 
 def _ordinal(day: int) -> str:

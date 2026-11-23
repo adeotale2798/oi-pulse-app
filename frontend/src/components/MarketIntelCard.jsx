@@ -21,10 +21,12 @@ function pctLabel(pct) {
 }
 
 function summaryLine(outside, guide) {
-  const fromGuide = firstSentence(guide?.guide, 180);
-  if (fromGuide && !/^session focus/i.test(fromGuide)) return fromGuide;
+  const fromGuide = guide?.source === "llm" || guide?.sample
+    ? firstSentence(guide?.guide, 180)
+    : "";
+  if (fromGuide && !/^(?:tape\s+)?session focus\b/i.test(fromGuide)) return fromGuide;
   const brief = firstSentence(outside?.briefing, 160);
-  if (brief && !/^session focus/i.test(brief)) return brief;
+  if (brief && !/^(?:tape\s+)?session focus\b/i.test(brief)) return brief;
   const movers = filterCashHeavyMovers(outside?.movers || []);
   if (movers[0] && movers[0].pct != null) {
     const m = movers[0];
@@ -117,7 +119,9 @@ export default function MarketIntelCard({
   const skipClick = useRef(false);
 
   const movers = filterCashHeavyMovers(outside?.movers || []);
-  const sections = parseGuideSections(guide?.guide);
+  const sections = parseGuideSections(
+    guide?.source === "llm" || guide?.sample ? guide?.guide : "",
+  );
   const scenarios = Object.entries(sections.scenarios || {})
     .filter(([, lines]) => lines.length);
   const headline = summaryLine(outside, guide);
@@ -138,7 +142,7 @@ export default function MarketIntelCard({
     return {
       tape: (oi || []).length ? (
         <ul className="space-y-1">
-          {oi.slice(0, 3).map((row) => {
+          {oi.map((row) => {
             const ce = Number(row.ceChg) || 0;
             const pe = Number(row.peChg) || 0;
             const writer = pe >= ce ? "Put writers" : "Call writers";
@@ -158,7 +162,7 @@ export default function MarketIntelCard({
             );
           })}
         </ul>
-      ) : empty("Waiting for session OI on NIFTY / SENSEX / BANKNIFTY."),
+      ) : empty("Waiting for session OI on enabled indices."),
       book: (book?.shortCount || journal) ? (
         <div className="text-[12px] leading-snug text-slate-800 space-y-1">
           {book?.shortCount ? (
@@ -337,8 +341,6 @@ export default function MarketIntelCard({
     ? "Fictional walkthrough read"
     : guide?.source === "llm"
       ? "AI inference"
-    : guide
-      ? "Rule-based read"
       : "Current market context";
 
   return (

@@ -10,6 +10,7 @@ import { UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import OiPulseLogo from "@/components/OiPulseLogo";
 import AuthShell from "@/components/AuthShell";
+import { EntryTermsGate } from "@/components/EntryTermsGate";
 import MaintenanceScreen from "@/components/MaintenanceScreen";
 import DataLoadingState from "@/components/DataLoadingState";
 
@@ -456,18 +457,18 @@ export default function AuthGate({ children }) {
   // Member sessions are account-authenticated and independent of the guest door.
   if (state.is_admin) {
     return (
-      <>
+      <EntryTermsGate>
         {state.local_dev_admin_bypass && (
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-3 right-3 z-[100] rounded-md border border-amber-400/50 bg-amber-950/95 px-3 py-2 text-xs font-semibold text-amber-100 shadow-lg"
+            className="fixed bottom-24 right-3 z-30 rounded-md border border-amber-400/50 bg-amber-950/95 px-3 py-2 text-xs font-semibold text-amber-100 shadow-lg md:bottom-3 md:z-[100]"
           >
             Local development — admin login bypassed
           </div>
         )}
         {children}
-      </>
+      </EntryTermsGate>
     );
   }
   if (state.is_member) {
@@ -479,10 +480,12 @@ export default function AuthGate({ children }) {
         />
       );
     }
-    return children;
+    return <EntryTermsGate>{children}</EntryTermsGate>;
   }
   // Guest sessions remain controlled by the separate public-access switch.
-  if (state.is_guest && state.public_access_open) return children;
+  if (state.is_guest && state.public_access_open) {
+    return <EntryTermsGate>{children}</EntryTermsGate>;
+  }
   // Stale guest token after public access closed → force login/guest prompt
   if (state.is_guest && !state.public_access_open) {
     clearGuestAuth();

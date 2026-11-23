@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /account
+Disallow: /terminal
+
+Sitemap: https://striklenz.com/sitemap.xml

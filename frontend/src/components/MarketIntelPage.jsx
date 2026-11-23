@@ -7,6 +7,43 @@ import ScheduledResultsPanel from "@/components/ScheduledResultsPanel";
 import { MI_FILTERS, bandClass, directionalBasisLabel, directionalImpactClass, directionalImpactLabel, formatEventTypeLabel, impactScoreLabel, indiaImpactLabel, marketTimingLabel, newsFreshnessLabel, sourceAgreementLabel, marketIntelTimeLabel, marketIntelPublicationLabel, volatilityRiskClass, volatilitySellerNote, MI_RELOAD_EVENT, notifyMarketIntelReload, readMiFeedCache, writeMiFeedCache } from "@/lib/marketIntel";
 import { todayIST } from "@/lib/holidays";
 
+function safeHttpUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return (url.protocol === "http:" || url.protocol === "https:")
+      && !url.username
+      && !url.password
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderSummary(summary) {
+  const text = String(summary || "");
+  if (!/<a(?:\s|>)/i.test(text) || typeof DOMParser === "undefined") return text;
+
+  // Feed descriptions may contain HTML; keep only text and validated links, never inject markup.
+  const parsed = new DOMParser().parseFromString(text, "text/html");
+  const renderNode = (node, key) => {
+    if (node.nodeType === 3) return node.nodeValue;
+    if (node.nodeType !== 1) return null;
+    const tag = node.tagName.toLowerCase();
+    if (tag === "script" || tag === "style") return null;
+    if (tag === "br") return <br key={key} />;
+    if (tag === "a") {
+      const href = safeHttpUrl(node.getAttribute("href"));
+      const label = node.textContent?.trim() || node.getAttribute("href") || "";
+      return href
+        ? <a key={key} href={href} target="_blank" rel="noopener noreferrer" className="underline">{label}</a>
+        : label;
+    }
+    return Array.from(node.childNodes).map((child, index) => renderNode(child, index));
+  };
+  return Array.from(parsed.body.childNodes).map((node, index) => renderNode(node, index));
+}
+
 export default function MarketIntelPage({ compact = false, isAdmin = false, demoMode = false }) {
   const [filt, setFilt] = useState("all");
   const [items, setItems] = useState([]);
@@ -350,7 +387,7 @@ export default function MarketIntelPage({ compact = false, isAdmin = false, demo
                     ) : null}
                   </div>
                   <h3 className="text-sm font-semibold text-slate-900 leading-snug">{it.title}</h3>
-                  {it.summary ? <p className="text-xs text-slate-600 line-clamp-2">{it.summary}</p> : null}
+                  {it.summary ? <p className="text-xs text-slate-600 line-clamp-2">{renderSummary(it.summary)}</p> : null}
                   {it.index_impacts?.length ? (
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]" data-testid="mi-index-exposure">
                       <span className="font-medium text-slate-600">Affects:</span>

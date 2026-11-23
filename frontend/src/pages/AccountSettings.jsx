@@ -209,13 +209,18 @@ export default function AccountSettings() {
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
-            onClick={async () => { await logoutGuest(); window.location.assign("/login"); }}
-          >
-            Sign out
-          </button>
+          <div className="flex items-center gap-2">
+            <Link to="/account/feedback" className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">
+              Feedback
+            </Link>
+            <button
+              type="button"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
+              onClick={async () => { await logoutGuest(); window.location.assign("/login"); }}
+            >
+              Sign out
+            </button>
+          </div>
         </header>
 
         <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

@@ -157,6 +157,8 @@ export default function MobileBottomNav({
               key={item.id}
               type="button"
               data-testid={`nav-${item.id}-mobile`}
+              aria-current={active ? "page" : undefined}
+              aria-controls={item.tab ? `dashboard-panel-${item.tab}` : undefined}
               onClick={() => {
                 if (holdRef.current.suppressClick) {
                   holdRef.current.suppressClick = false;

@@ -24,6 +24,18 @@ export function memberFeatureAllowed(feature, { isMember, features } = {}) {
   return Boolean(feature && Array.isArray(features) && features.includes(feature));
 }
 
+export async function activateDashboardPage(pageId, {
+  enabled,
+  hiddenPages,
+  revealPage,
+  setActivePage,
+}) {
+  if (!enabled) return false;
+  if (hiddenPages.includes(pageId) && !(await revealPage(pageId))) return false;
+  setActivePage(pageId);
+  return true;
+}
+
 export function sanitizePageList(ids, fallback = BOOT_VISIBLE_PAGES, includeAdminOnly = false) {
   const source = Array.isArray(ids) && ids.length ? ids : fallback;
   const pages = source

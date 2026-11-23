@@ -209,7 +209,9 @@ export function sellerCarryAdvice({ band, holidayAdvice, vix, giftPct, focusCoun
   const v = vix != null && Number.isFinite(Number(vix)) ? Number(vix) : null;
   const g = giftPct != null && Number.isFinite(Number(giftPct)) ? Number(giftPct) : null;
   const bits = [];
-  if (band === "DO_NOT_CARRY") {
+  if (band === "CHECK_DATA") {
+    bits.push("Session OI evidence is unavailable. Verify current data before assessing overnight carry risk.");
+  } else if (band === "DO_NOT_CARRY") {
     bits.push("Do not hold unhedged premium through the gap. Cut or make it defined-risk before the next open.");
   } else if (band === "REDUCE") {
     bits.push("Hold only the sold options that session OI still supports. Hedge or reduce the index that is working against you.");

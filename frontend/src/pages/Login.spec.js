@@ -94,13 +94,15 @@ describe("Login and signup account card", () => {
           guest_login_enabled: guestLoginEnabled,
           membership_signup_enabled: membershipSignupEnabled,
         }
-        : path === "/market/status"
+        : path === "/legal/terms"
+          ? { revision: "2026-11-23" }
+          : path === "/market/status"
           ? marketStatus
           : loginOiPreview,
     }));
     await act(async () => {
       root.render(<Login />);
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
 
@@ -231,6 +233,7 @@ describe("Login and signup account card", () => {
       password: "correct horse battery",
       confirm_password: "correct horse battery",
       accepted_terms: true,
+      terms_revision: "2026-11-23",
     }));
     expect(persistGuestAuth).toHaveBeenCalledWith(expect.objectContaining({ token: "new-email-member-token", name: "Asha Rao" }));
     expect(globalThis.__lastLoginNavigation).toBe("/dashboard");
@@ -242,10 +245,11 @@ describe("Login and signup account card", () => {
     expect(container.querySelector(".slz-auth-main")).not.toBeNull();
     expect(container.querySelector(".slz-auth-card")).not.toBeNull();
     expect(container.querySelector("#guest-name")).not.toBeNull();
-    expect(api.get).toHaveBeenCalledTimes(3);
+    expect(api.get).toHaveBeenCalledTimes(4);
     expect(api.get).toHaveBeenCalledWith("/auth/state", { timeout: 3500 });
     expect(api.get).toHaveBeenCalledWith("/public/login-preview/oi");
     expect(api.get).toHaveBeenCalledWith("/market/status");
+    expect(api.get).toHaveBeenCalledWith("/legal/terms");
   });
 
   it("shows live status in the preserved left panel only when public quotes and OI are live", async () => {

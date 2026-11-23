@@ -37,7 +37,7 @@ export function nudgeDeskAiTile(order, id, delta, key = DESK_AI_LAYOUT_KEY) {
 export function firstSentence(text, max = 180) {
   const t = String(text || "").replace(/\s+/g, " ").trim();
   if (!t) return "";
-  const skip = /^(session focus)\b|^(tape|book|journal|memory|what changed|why it matters|option buyer|option seller|watch next|base case|contrary case|gap up|gap down|reassess if)\s*:?$|^(do|don't|dont)\s*:?$/i;
+  const skip = /^(?:tape\s+)?session focus\b|^(tape|book|journal|memory|what changed|why it matters|option buyer|option seller|watch next|base case|contrary case|gap up|gap down|reassess if)\s*:?$|^(do|don't|dont)\s*:?$/i;
   const parts = t.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
   const cut = parts.find((s) => s && !skip.test(s)) || parts[0] || t;
   return cut.length > max ? `${cut.slice(0, max - 1)}…` : cut;
