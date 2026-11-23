@@ -42,14 +42,20 @@ them. The administrator controls availability from **Header â†’ Admin Settings â
 Site walkthrough**, not Admin configuration. When disabled, render the branded
 maintenance screen and do not mount the dashboard or fetch market data.
 
-The Google login screen's dashboard preview is separate from the fictional
-walkthrough: it reads the public `/tickers`, `/public/login-preview/oi`, and
-`/market/status` feeds. The preview-only OI endpoint returns a limited current
-NIFTY strike sample without history; full OI/straddle REST data requires desk
-authentication and the relevant page/plan entitlement. Use publisher quotes
-for NIFTY, BANKNIFTY, and SENSEX, and show the saved last session when the
-market is closed. If the public feeds are missing or stale, show an
-unavailable/delayed state instead of substituting walkthrough fixtures.
+The public auth screen is available at `/login` and `/signup` in one centered,
+responsive account card, with Login/Sign Up tabs and Google/email methods where
+enabled. `/signup` collects first/last name, email, password confirmation, and
+required Terms acceptance alongside Google OAuth. New accounts follow the Admin
+membership-signup switch and start on Basic. Passwords are salted and hashed
+before storage. No outbound email provider is configured, so manual accounts
+are active immediately and email verification/password-reset emails are not
+available. Google accounts are not silently merged with unverified manual
+accounts that share an address. Guest full-name access remains a separate
+Admin-gated Login option. The auth card does not poll market feeds; live data is
+shown in the original left-side login visual using the limited public
+`/tickers`, `/public/login-preview/oi`, and `/market/status` endpoints. That
+preview must never fall back to fictional walkthrough values or request private
+account data; it should label unavailable/stale data honestly.
 
 ### Interactive subscription plan details
 

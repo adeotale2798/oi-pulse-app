@@ -24,6 +24,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Annotated, Optional, List, Dict, Any, Literal
 from datetime import datetime, timezone, timedelta, date
+from contextlib import asynccontextmanager
 
 # Delay motor client creation until startup to avoid heavy connection objects during import.
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -40,7 +41,7 @@ from poll_intervals import (
     clamp_oi_poll_seconds,
     clamp_positions_poll_seconds,
 )
-from oi_change_lookback import lookback_floor
+from oi_change_lookback import lookback_floor, window_history_ready
 from oi_service import INDEX_CONFIG
 from universe import catalog_public, DESK_IDS
 from membership_analytics import (
@@ -118,11 +119,21 @@ client = None
 db = None
 
 _docs_enabled = os.environ.get("API_DOCS_ENABLED", "false").strip().lower() == "true"
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    asyncio.create_task(_boot())
+    try:
+        yield
+    finally:
+        await _shutdown()
+
+
 app = FastAPI(
     title=APP_NAME,
     docs_url="/docs" if _docs_enabled else None,
     redoc_url="/redoc" if _docs_enabled else None,
     openapi_url="/openapi.json" if _docs_enabled else None,
+    lifespan=lifespan,
 )
 api_router = APIRouter(prefix="/api")
 
@@ -431,7 +442,7 @@ async def require_admin(request: Request):
 
 
 async def require_desk_user(request: Request):
-    """Admin, approved guest, or durable Google member."""
+    """Admin, approved guest, or durable member account."""
     if await _is_admin_request(request):
         await _enforce_market_data_access(request, "admin")
         return "admin"
@@ -448,6 +459,7 @@ async def require_desk_user(request: Request):
 
 
 MEMBER_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+MEMBER_PASSWORD_PBKDF2_ITERS = 600_000
 
 
 def _member_session_storage_id(token: str) -> str:
@@ -455,8 +467,33 @@ def _member_session_storage_id(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+async def _create_member_password_session(request: Request, member_id: str, now: datetime) -> dict:
+    token = secrets.token_urlsafe(40)
+    expiry = now + timedelta(seconds=MEMBER_SESSION_TTL_SECONDS)
+    try:
+        await db.member_sessions.insert_one({
+            "_id": _member_session_storage_id(token),
+            "user_id": member_id,
+            "created_at": now,
+            "last_seen_at": now,
+            "expires_at": expiry,
+            "ip": _client_ip(request),
+            "user_agent": (request.headers.get("user-agent") or "")[:200],
+        })
+    except Exception as exc:
+        logger.warning("Member password session creation failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not create member session") from exc
+    return {
+        "token": token,
+        "member_token": token,
+        "expires_in_seconds": MEMBER_SESSION_TTL_SECONDS,
+        "expires_at": expiry.isoformat(),
+        "is_member": True,
+    }
+
+
 async def _member_session_from_request(request: Optional[Request]):
-    """Resolve durable Google member sessions independently of guest-door state."""
+    """Resolve durable member sessions independently of guest-door state."""
     if db is None or request is None:
         return None
     token = (
@@ -767,7 +804,7 @@ async def _save_user_kite(guest_sess: dict, *, access_token: str, kite_user_id: 
 
 
 async def _bind_member_kite_identity(member_id: str, kite_user_id: Optional[str]) -> str:
-    """Bind a Google member to the first successful Kite account without race-based replacement."""
+    """Bind a member to the first successful Kite account without race-based replacement."""
     if db is None:
         raise HTTPException(503, "Database unavailable")
     account_id = str(kite_user_id or "").strip().upper()
@@ -803,7 +840,7 @@ async def _bind_member_kite_identity(member_id: str, kite_user_id: Optional[str]
         if identity_to_bind != account_id:
             raise HTTPException(
                 403,
-                f"This Google account is already linked to broker account {identity_to_bind}.",
+                f"This member account is already linked to broker account {identity_to_bind}.",
             )
         return identity_to_bind
     member = await db.members.find_one(
@@ -816,7 +853,7 @@ async def _bind_member_kite_identity(member_id: str, kite_user_id: Optional[str]
             return linked_id
         raise HTTPException(
             403,
-            f"This Google account is already linked to broker account {linked_id}.",
+            f"This member account is already linked to broker account {linked_id}.",
         )
     raise HTTPException(503, "Could not lock the broker account to this member.")
 
@@ -2682,8 +2719,9 @@ async def _find_previous_snapshot(
             prev_ts_dt = datetime.fromisoformat(prev_doc.get("timestamp"))
             cur_ts_dt = datetime.fromisoformat(current_ts)
             elapsed_min_val = (cur_ts_dt - prev_ts_dt).total_seconds() / 60.0
+            history_ready = window_history_ready(elapsed_min_val, minutes)
         except Exception:
-            pass
+            history_ready = False
 
     return prev_doc, history_ready, round(elapsed_min_val, 2) if elapsed_min_val is not None else 0.0
 
@@ -8861,6 +8899,170 @@ async def google_login_url(redirect_uri: str = Query(""), state: str = Query("")
     }
 
 
+def _normalize_member_auth_email(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Enter a valid email address")
+    email = value.strip().lower()
+    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("Enter a valid email address")
+    return email
+
+
+class MemberPasswordSignupIn(BaseModel):
+    first_name: str = Field(min_length=1, max_length=80)
+    last_name: str = Field(min_length=1, max_length=80)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    confirm_password: str = Field(min_length=8, max_length=128)
+    accepted_terms: bool = False
+    attribution: Optional[dict] = None
+
+    @field_validator("first_name", "last_name", mode="before")
+    @classmethod
+    def clean_member_name(cls, value):
+        if not isinstance(value, str):
+            raise ValueError("Name must be text")
+        value = value.strip()
+        if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("Enter a valid name")
+        return value
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_member_email(cls, value):
+        return _normalize_member_auth_email(value)
+
+
+class MemberPasswordLoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_member_email(cls, value):
+        return _normalize_member_auth_email(value)
+
+
+@api_router.post("/auth/signup")
+async def member_password_signup(payload: MemberPasswordSignupIn, request: Request):
+    """Create a Basic member account; password material is never stored in clear text."""
+    if await _get_maintenance_state():
+        raise HTTPException(503, "Sign-up is temporarily unavailable")
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    if not payload.accepted_terms:
+        raise HTTPException(400, "Accept the Terms & Disclaimers to create an account")
+    if payload.password != payload.confirm_password:
+        raise HTTPException(400, "Passwords do not match")
+
+    platform_doc = await _load_platform_config()
+    membership_config = _platform_membership(platform_doc)
+    if not (membership_config["experience_enabled"] and membership_config["signup_enabled"]):
+        raise HTTPException(403, "New member sign-up is currently disabled")
+
+    email = payload.email
+    existing = await _find_one_capped(db.members, {"email_normalized": email})
+    if not existing:
+        existing = await _find_one_capped(db.members, {"email": email})
+    if existing:
+        raise HTTPException(409, "An account already uses this email. Sign in with its existing method.")
+
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    full_name = f"{payload.first_name} {payload.last_name}"[:120]
+    member_id = "email:" + hashlib.sha256(email.encode("utf-8")).hexdigest()
+    salt = secrets.token_bytes(16)
+    password_hash = await asyncio.to_thread(
+        _pw_hash, payload.password, salt, MEMBER_PASSWORD_PBKDF2_ITERS,
+    )
+    from membership import normalize_member_preferences
+    member_doc = {
+        "_id": member_id,
+        "email": email,
+        "email_normalized": email,
+        "first_name": payload.first_name,
+        "last_name": payload.last_name,
+        "name": full_name,
+        "provider": "email",
+        "password_hash": password_hash,
+        "password_salt_hex": salt.hex(),
+        "password_pbkdf2_iters": MEMBER_PASSWORD_PBKDF2_ITERS,
+        "plan": "normal",
+        "created_at": now_iso,
+        "last_login_at": now_iso,
+        "terms_accepted_at": now_iso,
+        "terms_revision": "2026-11-08",
+        "preferences": normalize_member_preferences(
+            None, membership_config.get("preference_defaults")
+        ),
+        "acquisition": sanitize_signup_attribution(payload.attribution),
+    }
+    try:
+        await db.members.insert_one(member_doc)
+    except Exception as exc:
+        if getattr(exc, "code", None) == 11000:
+            raise HTTPException(
+                409,
+                "An account already uses this email. Sign in with its existing method.",
+            ) from exc
+        logger.warning("Email member account creation failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not create member account") from exc
+
+    session = await _create_member_password_session(request, member_id, now)
+    return {**session, "name": full_name, "email": email}
+
+
+@api_router.post("/auth/password-login")
+async def member_password_login(payload: MemberPasswordLoginIn, request: Request):
+    """Authenticate an existing email member without revealing account existence."""
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    member = await _find_one_capped(db.members, {"email_normalized": payload.email})
+    if not member:
+        member = await _find_one_capped(db.members, {"email": payload.email})
+
+    # Use a fixed dummy salt for unknown/non-password accounts to reduce timing
+    # differences that could otherwise disclose which emails have accounts.
+    usable_password = bool(
+        member
+        and member.get("provider") == "email"
+        and member.get("password_hash")
+        and member.get("password_salt_hex")
+    )
+    try:
+        salt = bytes.fromhex(member["password_salt_hex"]) if usable_password else bytes(16)
+        iterations = int(member.get("password_pbkdf2_iters") or MEMBER_PASSWORD_PBKDF2_ITERS) if usable_password else MEMBER_PASSWORD_PBKDF2_ITERS
+        computed_hash = await asyncio.to_thread(_pw_hash, payload.password, salt, iterations)
+    except (KeyError, TypeError, ValueError):
+        usable_password = False
+        computed_hash = await asyncio.to_thread(
+            _pw_hash, payload.password, bytes(16), MEMBER_PASSWORD_PBKDF2_ITERS,
+        )
+    valid_password = usable_password and hmac.compare_digest(
+        computed_hash, str(member.get("password_hash") or "")
+    )
+    if not valid_password:
+        raise HTTPException(401, "Invalid email or password")
+    if member.get("disabled_at"):
+        raise HTTPException(403, "This account is currently unavailable")
+
+    now = datetime.now(timezone.utc)
+    try:
+        await db.members.update_one(
+            {"_id": member["_id"]},
+            {"$set": {"last_login_at": now.isoformat()}},
+        )
+    except Exception as exc:
+        logger.warning("Email member last-login update failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not complete sign-in") from exc
+    session = await _create_member_password_session(request, str(member["_id"]), now)
+    return {
+        **session,
+        "name": member.get("name") or payload.email.partition("@")[0],
+        "email": payload.email,
+    }
+
+
 @api_router.post("/auth/local-test-login")
 async def local_dev_member_login(payload: dict, request: Request):
     """Issue local member sessions only for configured loopback development users."""
@@ -8887,6 +9089,7 @@ async def local_dev_member_login(payload: dict, request: Request):
             {
                 "$set": {
                     "email": email,
+                    "email_normalized": email,
                     "name": email.partition("@")[0],
                     "provider": "local_test",
                     "local_dev_test_account": True,
@@ -8993,6 +9196,21 @@ async def google_exchange(payload: dict, request: Request):
         legacy_member = await _find_one_capped(
             db.members, {"email": email, "provider": "google"}
         )
+    email_password_member = await _find_one_capped(
+        db.members, {"email_normalized": email, "provider": "email"}
+    )
+    if not email_password_member:
+        email_password_member = await _find_one_capped(
+            db.members, {"email": email, "provider": "email"}
+        )
+    google_member_id = member.get("_id") if member else (legacy_member or {}).get("_id")
+    if email_password_member and email_password_member.get("_id") != google_member_id:
+        # Google proves control of its mailbox, but does not prove possession of
+        # an unverified password account; never merge those identities silently.
+        raise HTTPException(
+            409,
+            "This email is registered for password sign-in. Please use that sign-in method.",
+        )
     if not member and not legacy_member and not (
         config["experience_enabled"] and config["signup_enabled"]
     ):
@@ -9009,6 +9227,7 @@ async def google_exchange(payload: dict, request: Request):
     default_preferences = normalize_member_preferences(config.get("preference_defaults"))
     member_update = {"$set": {
         "email": email,
+        "email_normalized": email,
         "name": str(profile.get("name") or email.partition("@")[0])[:120],
         "picture": str(profile.get("picture") or "")[:2048] or None,
         "last_login_at": now_iso,
@@ -9030,6 +9249,11 @@ async def google_exchange(payload: dict, request: Request):
             upsert=not member and not legacy_member,
         )
     except Exception as e:
+        if getattr(e, "code", None) == 11000:
+            raise HTTPException(
+                409,
+                "This email is registered for another sign-in method. Please sign in with that method.",
+            ) from e
         logger.warning("Google member account persistence failed (%s)", type(e).__name__)
         raise HTTPException(503, "Could not persist member account")
 
@@ -10439,12 +10663,16 @@ _RATE_LIMITED_PREFIXES = (
     "/api/telegram/huge-shift",
     "/api/auth/guest",
     "/api/auth/login",
+    "/api/auth/signup",
+    "/api/auth/password-login",
     "/api/auth/remember-login",
     "/api/auth/change-password",
     "/api/errors",
 )
 _AUTH_STRICT_PREFIXES = (
     "/api/auth/login",
+    "/api/auth/signup",
+    "/api/auth/password-login",
     "/api/auth/remember-login",
 )
 _RATE_LIMIT_MAX = int(os.environ.get('RATE_LIMIT_MAX', '20'))       # requests
@@ -10524,13 +10752,6 @@ market_intel_stop = None
 adr_task = None
 adr_stop = None
 event_calendar_task = None
-
-@app.on_event("startup")
-async def _startup():
-    # Return immediately so uvicorn accepts /health /ready (Emergent/k8s probes).
-    # Mongo, Kite, FII, GIFT/VIX continue in the background.
-    asyncio.create_task(_boot())
-
 
 async def _boot():
     # Bind HTTP first: assign tracker as soon as Mongo pings, then indexes/Kite
@@ -10665,6 +10886,14 @@ async def _ensure_mongo_indexes():
         await db.external_api_telemetry.create_index([("ts", -1)])
         await db.external_api_telemetry.create_index([("provider_id", 1), ("endpoint", 1), ("ts", -1)])
         await db.admin_ui_state.create_index("username")
+        # Sparse unique indexing avoids changing legacy Google-member records
+        # until their next verified login while preventing races for new emails.
+        await db.members.create_index(
+            "email_normalized",
+            unique=True,
+            sparse=True,
+            name="uniq_member_email_normalized",
+        )
     except Exception as e:
         logger.warning(f"index creation warn: {e}")
 
@@ -10782,7 +11011,6 @@ async def _boot_rest():
         pass
 
 
-@app.on_event("shutdown")
 async def _shutdown():
     try:
         if tracker:

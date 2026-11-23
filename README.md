@@ -46,13 +46,13 @@ Publisher broker session ──► OITracker poll ──► Mongo oi_snapshots
 React desk  ◄── /api/config + /api/settings ──┘
    Admin: all ticked Admin pages + admin daily journal
    Guest: only ticked Public pages + own broker book
-   Member: Google account + Basic / Premium / Pro plan entitlements
+   Member: Google OAuth or email/password account + Basic / Premium / Pro plan entitlements
 ```
 
 1. NSE pre-market starts at **09:00 IST**; OI polling starts at **09:15** and runs through the configured close (default 15:40). The desk labels the 09:00–09:15 period **Pre-market**, not stale. GIFT Nifty keeps its own sessions.
 2. **Change windows** compare the latest snapshot to one ~N minutes earlier (never yesterday’s session).
 3. **Fresh Pull** (admin) wipes today’s OI board and takes one live tick per enabled index.
-4. **Auth**: admin password session (`X-Admin-Token`); Google sign-in creates a browser-persisted member session that refreshes its 30-day expiry while active and reconnects to the same member record by Google's stable identity; guest sign-in (`X-Guest-Token`) is separately controlled by the Admin Settings → Google Sign-In guest switch and the Public access window. Guest sign-in defaults off; disabling it blocks new guest entry without revoking existing sessions. Member login remains independent of the guest-access switch.
+4. **Auth**: admin password session (`X-Admin-Token`); members can use verified Google OAuth or an email/password account, both issuing browser-persisted 30-day sessions that refresh while active. Email/password signup is governed by the Admin membership-signup switch and requires Terms acceptance; passwords are salted and hashed. No email verification or password-reset email is available because no outbound mail provider is configured, and Google identities are not silently merged with unverified password accounts. Guest sign-in (`X-Guest-Token`) remains separate, is controlled by the Admin Settings → Google Sign-In guest switch and the Public access window, defaults off, and can be disabled for new entry without revoking existing sessions.
 
 ## Membership
 
@@ -71,8 +71,8 @@ from its right-click menu, by
 long-pressing on touch, or with Shift+F10; use the existing **+** menu to
 restore it. Non-member dashboard layouts are saved in the browser. Shared OI
 remains publisher data; a Pro member's encrypted broker app
-credentials are saved against their Google account. The first successful
-broker login locks that Google account to its broker account ID; replacing app keys,
+credentials are saved against their member account. The first successful
+broker login locks that member account to its broker account ID; replacing app keys,
 removing credentials, or entering a later token cannot switch it to another
 broker identity. They enter a fresh request token each trading day; the saved
 API key and secret remain encrypted and are used only for that member's

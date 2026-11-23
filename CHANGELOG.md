@@ -1,5 +1,36 @@
 # Changelog
 
+## V22.02 — 2026-11-09
+
+Keep the existing left-side StrikLenz market visual and restyle the right-side
+Login/Sign Up panel as a compact, responsive light account card based on the
+supplied reference. Preserve Google and email options, and clarify benefits and
+terms. The home navigation uses a distinct Login action beside Create account
+on desktop and mobile.
+
+## V22.01 — 2026-11-09
+
+Make the public home navigation clearly offer separate **Sign in** and
+**Create account** actions on desktop and mobile. Signup copy now reflects the
+email/password and Google account options.
+
+## V22.00 — 2026-11-08
+
+Add email/password member registration and sign-in beside Google OAuth. Signup
+collects first and last name, email, password confirmation, and required Terms
+acceptance; new accounts start on Basic when Admin has enabled membership
+signup. Passwords are stored as salted PBKDF2 hashes, account emails are unique,
+and the existing auth rate limiter protects both new endpoints. No outbound
+email provider is configured, so new email accounts are active immediately and
+verification/password-reset emails are not available. Guest access and the
+public-feed-only sign-in preview remain separate and unchanged.
+
+## V21.08 — 2026-11-08
+
+Refresh the public sign-in experience with a responsive dark market-desk design
+and add a dedicated free-account entry at `/signup`. The page uses the existing
+Google OAuth flow, optional gated guest access, and a public-feed-only preview.
+
 ## V21.07 — 2026-10-30
 
 Bound the initial Admin Settings load to 10 seconds. If the request fails or

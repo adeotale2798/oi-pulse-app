@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from oi_change_lookback import lookback_floor, pick_baseline_ts
+from oi_change_lookback import lookback_floor, pick_baseline_ts, window_history_ready
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -43,3 +43,11 @@ def test_before_full_window_uses_session_open():
     session_open = datetime(2026, 8, 19, 9, 15, tzinfo=IST)
     floor = lookback_floor(current, 15, session_open)
     assert floor == session_open
+
+
+def test_window_history_ready_flags_sparse_baselines_as_approximate():
+    assert window_history_ready(2.4, 3) is False
+    assert window_history_ready(3.1, 3) is True
+    assert window_history_ready(4.5, 5) is True
+    assert window_history_ready(2.7, 5) is False
+    assert window_history_ready(None, 15) is False

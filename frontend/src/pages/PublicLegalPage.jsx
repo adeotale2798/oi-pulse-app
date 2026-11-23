@@ -11,7 +11,7 @@ const LEGAL_PAGES = {
       {
         title: "Accounts and access",
         paragraphs: [
-          "You are responsible for keeping your Google, StrikLenz, and broker access secure and for activity performed through your account. Use only accounts and broker credentials you are authorized to use. Contact the operator promptly if you suspect unauthorized access; a dedicated operator contact is not yet published.",
+          "You are responsible for keeping your Google, StrikLenz email/password, and broker access secure and for activity performed through your account. Use only accounts and broker credentials you are authorized to use. Contact the operator promptly if you suspect unauthorized access; a dedicated operator contact is not yet published.",
           "Plan features and access are controlled by the account's current entitlement and may differ between Basic, Premium, Pro, guest, and Admin accounts. Do not share access or attempt to bypass those controls.",
         ],
       },
@@ -73,7 +73,7 @@ const LEGAL_PAGES = {
       {
         title: "Information the service handles",
         paragraphs: [
-          "Google sign-in supplies account identifiers and profile details such as name and email. The service also stores account plan and subscription status, preferences, session/revocation records, and audit events needed to operate and protect the account. The service does not receive your Google password.",
+          "You may create a member account with first name, last name, email, and a password, or use Google sign-in. Email/password account records include the normalized email, name, salted PBKDF2 password hash, Terms-acceptance time/revision, plan, preferences, and session/revocation metadata. Plaintext passwords are not stored. Google supplies account identifiers and profile details such as name and email; the service does not receive your Google password. Email/password accounts are not email-verified, and password-reset/verification email is unavailable because no outbound mail provider is configured.",
           "For Pro broker Positions, the service stores the broker app API key, API secret, and daily access token encrypted; it also links the member to the first broker account ID used. Those credentials are not returned to the browser. The member can permanently remove the saved credential record from Account Settings, but the account's linked broker identity remains.",
           "Member journal data may include notes, tags, ratings, screenshots, daily P&L summaries, aggregate counts, and per-index P&L. Ordinary journal refreshes do not persist individual broker position legs or detailed trade cycles. Detailed cycles are stored only if an Admin explicitly enables that member's trade-cycle storage; disabling the setting stops future persistence but does not delete previously stored cycles.",
           "The service stores member alert preferences and limited member-scoped alert events. Alert-event records expire at the daily retention boundary; subscription, audit, journal, and billing records currently have no automatic expiry.",

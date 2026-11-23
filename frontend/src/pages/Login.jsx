@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
-import { ArrowRight, Loader2, UserRound } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Activity, ArrowRight, Check, Loader2, LockKeyhole, Mail, UserRound } from "lucide-react";
 import { toast } from "sonner";
-import "@/styles/landing.css";
+import "@/styles/auth.css";
 import { api, fetchTickers, persistGuestAuth } from "@/lib/api";
 import {
   captureMembershipAttribution,
@@ -19,9 +18,7 @@ function previewSnapshot(tickerPayload) {
   const indices = {};
   for (const ticker of Array.isArray(tickerPayload?.tickers) ? tickerPayload.tickers : []) {
     const price = Number(ticker?.ltp);
-    if (!PREVIEW_INDICES.includes(ticker?.index) || !Number.isFinite(price) || price <= 0) {
-      continue;
-    }
+    if (!PREVIEW_INDICES.includes(ticker?.index) || !Number.isFinite(price) || price <= 0) continue;
     const changePct = ticker.change_pct == null ? null : Number(ticker.change_pct);
     indices[ticker.index] = {
       price,
@@ -35,22 +32,18 @@ function previewSnapshot(tickerPayload) {
 
 function previewStatus(preview) {
   const hasData = Object.keys(preview.snap.indices).length > 0
-    || Array.isArray(preview.oi?.current?.strikes) && preview.oi.current.strikes.length > 0;
+    || (Array.isArray(preview.oi?.current?.strikes) && preview.oi.current.strikes.length > 0);
   if (!hasData) return "unavailable";
   if (preview.marketStatus?.is_pre_market === true) return "pre-market";
   if (preview.marketStatus?.is_market_open === false) return "last-session";
-
   const allQuotesLive = PREVIEW_INDICES.every((index) => preview.snap.indices[index]?.isLive === true);
-  const oiIsLive = preview.oi?.data_status?.is_live === true;
   if (
     preview.refreshSucceeded
     && preview.marketStatus?.is_oi_polling === true
     && preview.publisherMode === "live"
     && allQuotesLive
-    && oiIsLive
-  ) {
-    return "live";
-  }
+    && preview.oi?.data_status?.is_live === true
+  ) return "live";
   return "delayed";
 }
 
@@ -67,6 +60,7 @@ function GoogleIcon() {
 
 export default function Login() {
   const nav = useNavigate();
+  const location = useLocation();
   const [marketPreview, setMarketPreview] = useState({
     snap: { indices: {} },
     oi: null,
@@ -75,10 +69,18 @@ export default function Login() {
     refreshSucceeded: false,
   });
   const [name, setName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [memberAuthBusy, setMemberAuthBusy] = useState(false);
   const [pending, setPending] = useState(null);
   const [exchanging, setExchanging] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [membershipSignupEnabled, setMembershipSignupEnabled] = useState(false);
   const [guestLoginEnabled, setGuestLoginEnabled] = useState(false);
   const [localTestAccounts, setLocalTestAccounts] = useState([]);
   const [localTestEmail, setLocalTestEmail] = useState("");
@@ -86,13 +88,51 @@ export default function Login() {
   const [localTestBusy, setLocalTestBusy] = useState(false);
 
   const redirectUri = typeof window !== "undefined" ? `${window.location.origin}/login` : "";
+  const isSignup = location.pathname === "/signup"
+    || new URLSearchParams(location.search).get("tab") === "signup";
 
-  // Use only the publisher's public feeds here; the login screen must not turn
-  // the walkthrough's fictional fixtures into apparent market quotes.
+  const authHref = (mode) => {
+    const params = new URLSearchParams(location.search || "");
+    params.delete("tab");
+    if (mode === "signup") params.set("tab", "signup");
+    const query = params.toString();
+    return `${mode === "signup" ? "/signup" : "/login"}${query ? `?${query}` : ""}`;
+  };
+
+  const finishMemberSignIn = (data, fallbackName = "trader") => {
+    persistGuestAuth({
+      token: data.token,
+      name: data.name || fallbackName,
+      expiresInSeconds: data.expires_in_seconds,
+      expiresAt: data.expires_at,
+    });
+    toast.success(`Welcome, ${data.name || fallbackName}`);
+    const requestedPlan = sessionStorage.getItem("oi_checkout_plan");
+    const requestedCadence = sessionStorage.getItem("oi_checkout_cadence");
+    sessionStorage.removeItem("oi_checkout_plan");
+    sessionStorage.removeItem("oi_checkout_cadence");
+    nav(requestedPlan
+      ? `/account?plan=${encodeURIComponent(requestedPlan)}&cadence=${encodeURIComponent(requestedCadence || "monthly")}`
+      : "/dashboard");
+  };
+
+  const rememberCheckoutRequest = () => {
+    const search = new URLSearchParams(location.search);
+    const plan = search.get("plan");
+    const cadence = search.get("cadence");
+    sessionStorage.removeItem("oi_checkout_plan");
+    sessionStorage.removeItem("oi_checkout_cadence");
+    if (plan === "premium" || plan === "pro") sessionStorage.setItem("oi_checkout_plan", plan);
+    if (["monthly", "quarterly", "yearly"].includes(cadence)) {
+      sessionStorage.setItem("oi_checkout_cadence", cadence);
+    }
+  };
+
+  // The left product visual uses only the limited publisher-owned public feed;
+  // it never borrows fictional walkthrough values or requests private account data.
   useEffect(() => {
     let active = true;
     let timer;
-
     const refresh = async () => {
       const [tickerResult, oiResult, marketResult] = await Promise.allSettled([
         fetchTickers(),
@@ -100,7 +140,6 @@ export default function Login() {
         api.get("/market/status"),
       ]);
       if (!active) return;
-
       const tickerPayload = tickerResult.status === "fulfilled" ? tickerResult.value : null;
       setMarketPreview((previous) => ({
         snap: tickerPayload ? previewSnapshot(tickerPayload) : previous.snap,
@@ -109,10 +148,8 @@ export default function Login() {
         publisherMode: tickerPayload?.mode ?? previous.publisherMode,
         refreshSucceeded: [tickerResult, oiResult, marketResult].every((result) => result.status === "fulfilled"),
       }));
-
       timer = window.setTimeout(refresh, 15_000);
     };
-
     refresh();
     return () => {
       active = false;
@@ -124,6 +161,7 @@ export default function Login() {
     api.get("/auth/state", { timeout: 3500 })
       .then(({ data }) => {
         setGoogleEnabled(!!data?.google_login_enabled);
+        setMembershipSignupEnabled(data?.membership_signup_enabled === true);
         setGuestLoginEnabled(data?.guest_login_enabled === true);
         const accounts = data?.local_dev_member_login_enabled
           ? data?.local_dev_member_accounts || []
@@ -133,6 +171,7 @@ export default function Login() {
       })
       .catch(() => {
         setGoogleEnabled(false);
+        setMembershipSignupEnabled(false);
         setGuestLoginEnabled(false);
       });
   }, []);
@@ -164,16 +203,8 @@ export default function Login() {
         });
         if (data?.token) {
           clearMembershipAttribution();
-          persistGuestAuth({ token: data.token, name: data.name, expiresInSeconds: data.expires_in_seconds, expiresAt: data.expires_at });
-          toast.success(`Welcome, ${data.name || "trader"}`);
           window.history.replaceState({}, "", "/login");
-          const requestedPlan = sessionStorage.getItem("oi_checkout_plan");
-          const requestedCadence = sessionStorage.getItem("oi_checkout_cadence");
-          sessionStorage.removeItem("oi_checkout_plan");
-          sessionStorage.removeItem("oi_checkout_cadence");
-          nav(requestedPlan
-            ? `/account?plan=${encodeURIComponent(requestedPlan)}&cadence=${encodeURIComponent(requestedCadence || "monthly")}`
-            : "/dashboard");
+          finishMemberSignIn(data);
           return;
         }
       } catch (err) {
@@ -197,13 +228,7 @@ export default function Login() {
       window.crypto.getRandomValues(bytes);
       const state = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
       sessionStorage.setItem("oi_google_oauth_state", state);
-      const search = new URLSearchParams(window.location.search);
-      const plan = search.get("plan");
-      const cadence = search.get("cadence");
-      sessionStorage.removeItem("oi_checkout_plan");
-      sessionStorage.removeItem("oi_checkout_cadence");
-      if (plan === "premium" || plan === "pro") sessionStorage.setItem("oi_checkout_plan", plan);
-      if (["monthly", "quarterly", "yearly"].includes(cadence)) sessionStorage.setItem("oi_checkout_cadence", cadence);
+      rememberCheckoutRequest();
       const { data } = await api.get("/auth/google/login-url", { params: { redirect_uri: redirectUri, state } });
       if (data?.configured && data?.url) {
         window.location.assign(data.url);
@@ -212,6 +237,61 @@ export default function Login() {
       toast.message("Google sign-in coming soon", { description: "An admin needs to finish connecting Google. Please try again later." });
     } catch (_) {
       toast.error("Could not start Google sign-in");
+    }
+  };
+
+  const doMemberPasswordLogin = async (event) => {
+    event.preventDefault();
+    setMemberAuthBusy(true);
+    try {
+      const { data } = await api.post("/auth/password-login", {
+        email: email.trim(),
+        password,
+      });
+      if (!data?.token) throw new Error("Sign-in returned no session");
+      finishMemberSignIn(data, email.trim());
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not sign in with that email and password.");
+    } finally {
+      setMemberAuthBusy(false);
+    }
+  };
+
+  const doMemberSignup = async (event) => {
+    event.preventDefault();
+    if (password !== confirmPassword) {
+      toast.error("Your passwords do not match.");
+      return;
+    }
+    if (!acceptedTerms) {
+      toast.error("Please accept the Terms & Disclaimers to continue.");
+      return;
+    }
+    setMemberAuthBusy(true);
+    try {
+      captureMembershipAttribution(
+        window.location.search,
+        document.referrer,
+        window.location.hostname,
+      );
+      rememberCheckoutRequest();
+      const attribution = readMembershipAttribution();
+      const { data } = await api.post("/auth/signup", {
+        first_name: firstName.trim(),
+        last_name: lastName.trim(),
+        email: email.trim(),
+        password,
+        confirm_password: confirmPassword,
+        accepted_terms: true,
+        ...(Object.keys(attribution).length ? { attribution } : {}),
+      });
+      if (!data?.token) throw new Error("Account creation returned no session");
+      clearMembershipAttribution();
+      finishMemberSignIn(data, `${firstName.trim()} ${lastName.trim()}`.trim());
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not create your account.");
+    } finally {
+      setMemberAuthBusy(false);
     }
   };
 
@@ -296,19 +376,18 @@ export default function Login() {
 
   const status = previewStatus(marketPreview);
   return (
-    <div className="slz slz-light relative flex min-h-screen items-stretch overflow-x-hidden">
-      <div className="slz-aurora" />
-      {/* Left brand / product */}
-      <div className="relative hidden w-1/2 flex-col justify-between overflow-hidden bg-slate-900 p-10 text-white lg:flex">
-        <div className="pointer-events-none absolute inset-0 opacity-50" style={{ background: "radial-gradient(40rem 24rem at 70% 0%, rgba(16,185,129,0.35), transparent), radial-gradient(36rem 24rem at 10% 100%, rgba(79,70,229,0.35), transparent)" }} />
-        <Link to="/" className="relative flex w-full items-center justify-center gap-2">
-          <OiPulseLogo className="h-9 w-9" pulse={false} />
-          <span className="text-xl font-bold"><span className="text-white">Strik</span><span className="text-emerald-400">Lenz</span></span>
+    <div className="slz-auth-page">
+      <section className="slz-auth-visual" aria-label="StrikLenz market desk preview">
+        <div className="slz-auth-visual-glow" aria-hidden />
+        <Link to="/" className="slz-auth-visual-brand" aria-label="StrikLenz home">
+          <OiPulseLogo className="slz-auth-visual-logo" pulse={false} />
+          <span>Strik<span>Lenz</span></span>
         </Link>
-        <div className="relative w-full max-w-lg self-center text-center">
-          <h2 className="text-3xl font-black leading-tight">Read the market.<br />Then read your book.</h2>
-          <p className="mx-auto mt-3 max-w-md text-slate-300">Live OI, Strike Pressure and your positions on the OI wall — the moment you sign in.</p>
-          <motion.div className="mx-auto mt-8 w-full max-w-md" animate={{ y: [0, -8, 0] }} transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}>
+        <div className="slz-auth-visual-content">
+          <div className="slz-auth-eyebrow"><Activity aria-hidden="true" /> INDIAN MARKETS · READ THE FLOW</div>
+          <h2>See the story<br />behind every <span>strike.</span></h2>
+          <p>Open interest, strike pressure and your market desk — built for the way India trades.</p>
+          <div className="slz-auth-market-preview">
             <BrowserMock
               id="dashboard"
               snap={marketPreview.snap}
@@ -319,83 +398,136 @@ export default function Login() {
               title="Live Market Dashboard"
               chipIndex="SENSEX"
             />
-          </motion.div>
+          </div>
+          <div className="slz-auth-indexes" aria-label="Supported indices">
+            {["NIFTY", "BANKNIFTY", "SENSEX"].map((index) => <span key={index}>{index}</span>)}
+          </div>
         </div>
-        <div className="relative text-center text-xs text-slate-400">Information only, not investment advice.</div>
-      </div>
+        <p className="slz-auth-visual-note"><span /> Shared market data stays separate from your private broker book.</p>
+      </section>
 
-      {/* Right auth card */}
-      <div className="relative flex w-full items-center justify-center px-3 py-5 sm:px-6 sm:py-8 lg:w-1/2 lg:px-10">
-        <div className="w-full max-w-md rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_-34px_rgba(15,23,42,0.45)] backdrop-blur-xl sm:p-9">
-          <div className="relative mb-7 flex items-center justify-center sm:mb-8">
-            <div className="flex items-center gap-2.5">
-              <OiPulseLogo className="h-9 w-9" pulse={false} />
-              <span className="text-lg font-bold tracking-tight"><span className="text-slate-950">Strik</span><span className="text-emerald-600">Lenz</span></span>
+      <main className="slz-auth-main">
+        <section className="slz-auth-card" aria-label={isSignup ? "Create a StrikLenz account" : "Sign in to StrikLenz"}>
+          <Link to="/" className="slz-auth-brand" aria-label="StrikLenz home">
+            <OiPulseLogo className="slz-auth-logo" pulse={false} />
+            <span className="slz-auth-brand-name">Strik<span>Lenz</span></span>
+            <span className="slz-auth-tagline">Open interest. Read the market with clarity.</span>
+          </Link>
+          <h1 className="sr-only">{isSignup ? "Create your StrikLenz account" : "Login to StrikLenz"}</h1>
+
+          <nav className="slz-auth-tabs" aria-label="Account access">
+            <Link to={authHref("login")} aria-current={!isSignup ? "page" : undefined}>Login</Link>
+            <Link to={authHref("signup")} aria-current={isSignup ? "page" : undefined}>Sign Up</Link>
+          </nav>
+
+          {googleEnabled && (!isSignup || membershipSignupEnabled) && (
+            <button
+              type="button"
+              onClick={doGoogle}
+              disabled={exchanging}
+              className="slz-auth-google"
+            >
+              {exchanging ? <Loader2 className="h-5 w-5 animate-spin" /> : <GoogleIcon />}
+              {exchanging ? "Signing you in…" : "Continue with Google"}
+            </button>
+          )}
+
+          {googleEnabled && (!isSignup || membershipSignupEnabled) && (
+            <div className="slz-auth-benefits" aria-label="Account benefits">
+              {["No password needed", "Basic is free", "No card needed"].map((benefit) => (
+                <span key={benefit}><Check aria-hidden="true" />{benefit}</span>
+              ))}
             </div>
-            <span className="absolute right-0 rounded-full border border-emerald-100 bg-emerald-50 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.1em] text-emerald-700 sm:px-3 sm:text-[10px] sm:tracking-[0.14em]">
-              Sign in
-            </span>
-          </div>
+          )}
 
-          <div className="mb-7">
-            <p className="mb-2 text-xs font-bold uppercase tracking-[0.18em] text-emerald-600">Your market desk</p>
-            <h1 className="text-[1.75rem] font-bold leading-tight tracking-[-0.035em] text-slate-950 sm:text-[2rem]">Welcome to <span className="text-slate-950">Strik</span><span className="text-emerald-600">Lenz</span></h1>
-            <p className="mt-2 max-w-sm text-sm leading-6 text-slate-500">
-              {googleEnabled
-                ? "Sign in securely with your Google account to open your market desk."
-                : guestLoginEnabled
-                  ? "Enter your full name to access the guest market desk."
-                  : "Sign-in options are managed by the StrikLenz administrator."}
-            </p>
-          </div>
-
-          {googleEnabled && (
+          {isSignup && !membershipSignupEnabled ? (
+            <p role="status" className="slz-auth-unavailable">New member sign-up is currently unavailable. Please try again later.</p>
+          ) : (
             <>
-              <button
-                onClick={doGoogle}
-                disabled={exchanging}
-                className="flex w-full items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-sm font-semibold text-slate-800 shadow-sm transition hover:border-emerald-300 hover:bg-emerald-50/30 hover:shadow-md disabled:opacity-60"
-              >
-                {exchanging ? <Loader2 className="h-5 w-5 animate-spin" /> : <GoogleIcon />}
-                {exchanging ? "Signing you in…" : "Continue with Google"}
-              </button>
+              {googleEnabled && (!isSignup || membershipSignupEnabled) && (
+                <div className="slz-auth-divider"><span />or use email<span /></div>
+              )}
 
-              {guestLoginEnabled && (
-                <div className="my-6 flex items-center gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400">
-                  <div className="h-px flex-1 bg-slate-200" /> or guest access <div className="h-px flex-1 bg-slate-200" />
-                </div>
+              {isSignup ? (
+                membershipSignupEnabled && (
+                  <form onSubmit={doMemberSignup} className="slz-auth-form">
+                    <div className="slz-auth-name-grid">
+                      <div className="slz-auth-field">
+                        <label htmlFor="signup-first-name">First name</label>
+                        <input id="signup-first-name" name="given-name" autoComplete="given-name" value={firstName} onChange={(event) => setFirstName(event.target.value)} maxLength={80} required />
+                      </div>
+                      <div className="slz-auth-field">
+                        <label htmlFor="signup-last-name">Last name</label>
+                        <input id="signup-last-name" name="family-name" autoComplete="family-name" value={lastName} onChange={(event) => setLastName(event.target.value)} maxLength={80} required />
+                      </div>
+                    </div>
+                    <div className="slz-auth-field">
+                      <label htmlFor="member-email">Email</label>
+                      <input id="member-email" name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254} required />
+                    </div>
+                    <div className="slz-auth-field">
+                      <label htmlFor="signup-password">Password</label>
+                      <input id="signup-password" name="new-password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} maxLength={128} required />
+                    </div>
+                    <div className="slz-auth-field">
+                      <label htmlFor="signup-confirm-password">Confirm password</label>
+                      <input id="signup-confirm-password" name="confirm-password" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={8} maxLength={128} required />
+                    </div>
+                    <label className="slz-auth-terms">
+                      <input type="checkbox" checked={acceptedTerms} onChange={(event) => setAcceptedTerms(event.target.checked)} required />
+                      <span>I agree to the <Link to="/legal/terms">Terms & Disclaimers</Link>. StrikLenz is informational, not investment advice, and trading involves risk.</span>
+                    </label>
+                    <button id="signup-submit-button" type="submit" disabled={memberAuthBusy} className="slz-auth-submit slz-auth-submit-primary">
+                      {memberAuthBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {memberAuthBusy ? "Creating account…" : "Create account"}
+                    </button>
+                    <p className="slz-auth-note">Email verification and password-reset emails are not configured yet. Use an address you control and save your password securely.</p>
+                  </form>
+                )
+              ) : (
+                <form onSubmit={doMemberPasswordLogin} className="slz-auth-form">
+                  <div className="slz-auth-field">
+                    <label htmlFor="member-email">Email</label>
+                    <input id="member-email" name="email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254} required />
+                  </div>
+                  <div className="slz-auth-field">
+                    <label htmlFor="login-password">Password</label>
+                    <input id="login-password" name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} maxLength={128} required />
+                  </div>
+                  <button type="submit" disabled={memberAuthBusy} className="slz-auth-submit slz-auth-submit-secondary">
+                    {memberAuthBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {memberAuthBusy ? "Signing in…" : "Login with email"}
+                  </button>
+                </form>
               )}
             </>
           )}
 
           {/* The backend exposes test identities only to loopback development requests. */}
-          {localTestAccounts.length > 0 && (
-            <form onSubmit={doLocalTestLogin} className="mb-6 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-amber-900">Local subscription testing</p>
-              <p className="mt-1 text-xs leading-5 text-amber-800">Development-only test identities; available only from this computer.</p>
-              <label htmlFor="local-test-email" className="mb-1 mt-3 block text-xs font-semibold text-slate-700">Test account</label>
+          {!isSignup && localTestAccounts.length > 0 && (
+            <form onSubmit={doLocalTestLogin} className="slz-auth-local-test">
+              <p className="slz-auth-local-test-title">Local subscription testing</p>
+              <p className="slz-auth-local-test-note">Development-only test identities; available only from this computer.</p>
+              <label htmlFor="local-test-email">Test account</label>
               <select
                 id="local-test-email"
                 value={localTestEmail}
                 onChange={(event) => setLocalTestEmail(event.target.value)}
-                className="w-full rounded-xl border border-amber-200 bg-white px-3 py-2.5 text-sm"
               >
                 {localTestAccounts.map((email) => <option key={email} value={email}>{email}</option>)}
               </select>
-              <label htmlFor="local-test-password" className="mb-1 mt-3 block text-xs font-semibold text-slate-700">Test password</label>
+              <label htmlFor="local-test-password">Test password</label>
               <input
                 id="local-test-password"
                 type="password"
                 autoComplete="current-password"
                 value={localTestPassword}
                 onChange={(event) => setLocalTestPassword(event.target.value)}
-                className="w-full rounded-xl border border-amber-200 bg-white px-3 py-2.5 text-sm"
                 required
               />
               <button
                 type="submit"
                 disabled={localTestBusy || !localTestEmail}
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-amber-700 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-60"
               >
                 {localTestBusy && <Loader2 className="h-4 w-4 animate-spin" />}
                 {localTestBusy ? "Signing in…" : "Sign in to test this plan"}
@@ -403,52 +535,38 @@ export default function Login() {
             </form>
           )}
 
-          {pending ? (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-4 text-sm text-amber-900">
-              <div className="flex items-center gap-2 font-semibold"><span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" /> Waiting for admin approval…</div>
-              <p className="mt-1 text-xs opacity-80">Requested as <b>{pending.name}</b>. Keep this page open — you'll enter automatically.</p>
-              <button onClick={() => setPending(null)} className="mt-2 text-xs underline opacity-70 hover:opacity-100">Cancel</button>
+          {!isSignup && guestLoginEnabled && <div className="my-5 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+            <div className="h-px flex-1 bg-slate-200" /> or continue as guest <div className="h-px flex-1 bg-slate-200" />
+          </div>}
+
+          {!isSignup && pending ? (
+            <div className="slz-auth-pending">
+              <div className="font-semibold"><span className="slz-auth-pending-dot" /> Waiting for admin approval…</div>
+              <p>Requested as <b>{pending.name}</b>. Keep this page open — you'll enter automatically.</p>
+              <button onClick={() => setPending(null)}>Cancel</button>
             </div>
-          ) : guestLoginEnabled && (
-            <form onSubmit={doGuest} className="space-y-4">
+          ) : !isSignup && guestLoginEnabled && (
+            <form onSubmit={doGuest} className="slz-auth-form">
               <div>
-                <label htmlFor="guest-name" className="mb-2 block text-xs font-semibold text-slate-700">Full name</label>
-                <div className="relative">
-                  <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="guest-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Rahul Sharma"
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 py-3.5 pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-emerald-400 focus:bg-white focus:ring-4 focus:ring-emerald-100/70"
-                    autoFocus
-                  />
-                </div>
+                <label htmlFor="guest-name">Full name</label>
+                <input id="guest-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Rahul Sharma" autoComplete="name" />
               </div>
-              <button type="submit" disabled={busy} className="slz-btn-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-bold shadow-lg transition disabled:cursor-not-allowed disabled:opacity-60">
+              <button type="submit" disabled={busy} className="slz-auth-submit slz-auth-submit-primary">
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
                 {busy ? "Entering…" : "Enter the desk"}
               </button>
             </form>
           )}
-          {!googleEnabled && !guestLoginEnabled && localTestAccounts.length === 0 && (
-            <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              Sign-in is currently unavailable. Please contact the administrator.
-            </p>
-          )}
 
-          <div className="mt-8 flex items-start gap-2.5 border-t border-slate-100 pt-5 lg:hidden">
-            <span className="mt-0.5 text-emerald-600">✓</span>
-            <p className="text-[11px] leading-5 text-slate-400">Information only, not investment advice.</p>
-          </div>
-          <nav aria-label="Trust and legal pages" className="mt-5 flex flex-wrap justify-center gap-x-4 gap-y-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
-            <Link to="/legal/terms" className="hover:text-slate-800">Terms</Link>
-            <Link to="/legal/privacy" className="hover:text-slate-800">Privacy</Link>
-            <Link to="/legal/subscriptions" className="hover:text-slate-800">Subscriptions & refunds</Link>
-            <Link to="/legal/risk" className="hover:text-slate-800">Market risk</Link>
+          <p className="slz-auth-disclaimer">By continuing, you agree to our <Link to="/legal/terms">Terms of Service</Link>.</p>
+          <nav aria-label="Trust and legal pages" className="slz-auth-legal-links">
+            <Link to="/legal/privacy">Privacy</Link>
+            <Link to="/legal/subscriptions">Subscriptions</Link>
+            <Link to="/legal/risk">Market risk</Link>
           </nav>
-        </div>
-      </div>
+          <Link to="/" className="slz-auth-home-link">← Back to StrikLenz home</Link>
+        </section>
+      </main>
     </div>
   );
 }

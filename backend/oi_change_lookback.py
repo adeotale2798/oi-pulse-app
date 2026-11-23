@@ -3,6 +3,22 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
 
+def window_history_ready(elapsed_minutes: Optional[float], requested_minutes: int) -> bool:
+    """Only treat a window as fully ready when its baseline is meaningfully older.
+
+    Sparse poll cadence or a post-floor fallback can otherwise create a misleading
+    "shorter window > wider window" artifact. We keep the value, but mark it as
+    approximate if the actual sample age is materially shorter than the requested
+    window.
+    """
+    if elapsed_minutes is None:
+        return False
+    if requested_minutes <= 1:
+        return elapsed_minutes >= 0.75
+    minimum = max(1.0, requested_minutes * 0.9)
+    return elapsed_minutes >= minimum
+
+
 def lookback_floor(anchor: datetime, minutes: int, session_open: datetime) -> datetime:
     if anchor.tzinfo is None:
         anchor = anchor.replace(tzinfo=timezone.utc)
