@@ -319,6 +319,60 @@ export default function Header({
             <UserRound className="h-4 w-4" />
             Account &amp; plan
           </DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid="member-feedback"
+            onSelect={() => window.location.assign("/account/feedback")}
+          >
+            <Send className="h-4 w-4" />
+            Send feedback
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
+  const guestAccountMenu = (mobile = false) => {
+    const guestName = authState.guest_name
+      || (typeof window !== "undefined" ? sessionStorage.getItem("oi_guest_name") : null)
+      || "Guest";
+    const exitGuest = async () => {
+      await logoutGuest();
+      window.location.reload();
+    };
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className={`flex min-w-0 items-center gap-1.5 rounded-md border border-slate-200/80 bg-slate-50/90 px-2 py-1 text-slate-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 ${mobile ? "max-w-28" : "max-w-40"}`}
+            data-testid={mobile ? "guest-profile-trigger-mobile" : "guest-profile-trigger"}
+            aria-label={`Open guest profile for ${guestName}`}
+            title="Guest profile"
+          >
+            <UserRound className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+            <span className="min-w-0 truncate text-[11px] font-semibold">{guestName}</span>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-52">
+          <DropdownMenuLabel className="min-w-0">
+            <span className="block truncate text-sm">{guestName} · Guest</span>
+            <span className="mt-1 block text-[10px] font-normal text-slate-500">Guest access ends at 6:00 AM</span>
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            data-testid={mobile ? "guest-feedback-mobile" : "guest-feedback"}
+            onSelect={() => window.location.assign("/account/feedback")}
+          >
+            <Send className="h-4 w-4" />
+            Send feedback
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid={mobile ? "guest-session-exit-mobile" : "guest-session-exit"}
+            onSelect={exitGuest}
+            className="text-rose-700 focus:text-rose-700"
+          >
+            <LogOut className="h-4 w-4" />
+            Exit guest access
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     );
@@ -610,26 +664,13 @@ export default function Header({
         <div className="flex items-center gap-1.5 min-w-0 shrink overflow-hidden">
           <BrandLiveClock compact />
           {isGuestUser && (() => {
-            const guestName = authState.guest_name || (typeof window !== "undefined" ? sessionStorage.getItem("oi_guest_name") : null) || "Guest";
-            const exitGuest = async () => {
-              await logoutGuest();
-              window.location.reload();
-            };
             if (authState.is_member) return memberAccountMenu(true);
             return (
               <div
-                className="flex flex-col items-start leading-tight min-w-0"
+                className="min-w-0"
                 data-testid="guest-session-chip-mobile"
               >
-                <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[5.5rem]">
-                  {guestName}
-                </span>
-                <button
-                  type="button"
-                  onClick={authState.is_member ? () => window.location.assign("/account") : exitGuest}
-                  className={`text-[9px] font-medium hover:underline ${authState.is_member ? "text-emerald-700" : "text-rose-600 hover:text-rose-700"}`}
-                  data-testid={authState.is_member ? "member-account-mobile" : "guest-session-exit-mobile"}
-                >{authState.is_member ? "Account" : "Exit"}</button>
+                {guestAccountMenu(true)}
               </div>
             );
           })()}
@@ -987,34 +1028,10 @@ export default function Header({
 
           {isGuestUser && (
             (() => {
-              const guestName = authState.guest_name || (typeof window !== "undefined" ? sessionStorage.getItem("oi_guest_name") : null) || "Guest";
-              const exitGuest = async () => {
-                await logoutGuest();
-                window.location.reload();
-              };
               if (authState.is_member) return memberAccountMenu();
               return (
-                <div
-                  className="hidden sm:flex flex-col items-end justify-center px-2.5 py-1 rounded-md border border-slate-200/80 bg-slate-50/90 dark:border-slate-700 dark:bg-slate-800/80 leading-tight"
-                  data-testid="guest-session-chip"
-                >
-                  <span className="group relative inline-flex">
-                    <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 cursor-default">
-                      {guestName}
-                    </span>
-                    <span
-                      role="tooltip"
-                      className="pointer-events-none absolute right-0 bottom-full z-50 mb-1.5 hidden whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[10px] font-medium text-white shadow-md group-hover:block dark:bg-slate-700"
-                    >
-                      {authState.is_member ? "Manage your plan and preferences" : "Guest access ends at 6:00 AM"}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={authState.is_member ? () => window.location.assign("/account") : exitGuest}
-                    className={`text-[10px] font-medium hover:underline ${authState.is_member ? "text-emerald-700" : "text-rose-600 hover:text-rose-700"}`}
-                    data-testid={authState.is_member ? "member-account" : "guest-session-exit"}
-                  >{authState.is_member ? "Account" : "Exit"}</button>
+                <div className="hidden sm:block" data-testid="guest-session-chip">
+                  {guestAccountMenu()}
                 </div>
               );
             })()

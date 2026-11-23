@@ -1,21 +1,6 @@
 import { useState } from "react";
 
 const QUICK_START = {
-  admin: {
-    label: "ADMIN DESK",
-    title: "Get your desk ready",
-    description: "Publisher Kite supplies shared OI. Your Admin configuration controls which pages appear on the Public desk and your Admin desk.",
-    steps: [
-      {
-        title: "Check the feed badge",
-        description: "LIVE, STALE, LAST SESSION, OFFLINE, and NO DATA describe shared OI. LAST SESSION is not live.",
-      },
-      {
-        title: "Set page access",
-        description: "Use Admin configuration to review Public and Admin page visibility separately.",
-      },
-    ],
-  },
   guest: {
     label: "GUEST DESK",
     title: "Know which data is yours",
@@ -65,8 +50,6 @@ function hasDismissed(role) {
 export default function DeskQuickStart({
   audience,
   canOpenPositions = false,
-  onOpenAdminConfig,
-  onOpenCredentials,
   onOpenPositions,
 }) {
   const [dismissed, setDismissed] = useState(() => hasDismissed(audience));
@@ -131,27 +114,9 @@ export default function DeskQuickStart({
         ))}
       </ol>
 
-      {(audience === "admin" || canOpenPositions) && (
+      {canOpenPositions && (
         <div className="mt-3 flex flex-wrap gap-2">
-          {audience === "admin" && onOpenAdminConfig && (
-            <button
-              type="button"
-              onClick={onOpenAdminConfig}
-              className="min-h-8 rounded-md bg-sky-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 focus-visible:ring-offset-2 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
-            >
-              Open Admin configuration
-            </button>
-          )}
-          {audience === "admin" && onOpenCredentials && (
-            <button
-              type="button"
-              onClick={onOpenCredentials}
-              className="min-h-8 rounded-md border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 focus-visible:ring-offset-2 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-200 dark:hover:bg-slate-800"
-            >
-              Open publisher broker settings
-            </button>
-          )}
-          {audience !== "admin" && canOpenPositions && onOpenPositions && (
+          {onOpenPositions && (
             <button
               type="button"
               onClick={onOpenPositions}

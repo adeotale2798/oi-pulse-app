@@ -15,7 +15,7 @@ describe("right panel responsive default", () => {
   });
 
   it("selects only the authenticated role and never enables the guide in demo mode", () => {
-    expect(getDeskQuickStartAudience({ is_admin: true, is_member: true })).toBe("admin");
+    expect(getDeskQuickStartAudience({ is_admin: true, is_member: true })).toBeNull();
     expect(getDeskQuickStartAudience({ is_guest: true })).toBe("guest");
     expect(getDeskQuickStartAudience({ is_member: true })).toBe("member");
     expect(getDeskQuickStartAudience({ is_admin: true }, true)).toBeNull();

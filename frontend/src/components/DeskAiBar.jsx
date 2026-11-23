@@ -5,7 +5,7 @@ import { upcomingHolidays, todayIST } from "@/lib/holidays";
 import { eventDisplayName } from "@/lib/carryFocus";
 import { attachDayCapital } from "@/lib/capitalGuard";
 import { compactBookFromPositions, compactJournalFromPeriod, compactTradeMemory, daysAgoIST, summarizeIndexTape } from "@/lib/deskAiTape";
-import { cashSessionFocusIndex, cashSessionFocusLabel, filterCashHeavyMovers, istWeekdaySun0, overnightBiasIndices } from "@/lib/deskFocus";
+import { filterCashHeavyMovers } from "@/lib/deskFocus";
 import { isOiPolling } from "@/lib/marketTimes";
 import MarketIntelCard from "@/components/MarketIntelCard";
 
@@ -32,6 +32,7 @@ function loadOpen() {
 
 export default function DeskAiBar({
   activeIndex,
+  enabledIndices = [],
   visible = true,
   askAi = true,
   variant = "strip",
@@ -53,9 +54,11 @@ export default function DeskAiBar({
     if (!visible) return;
     setBusy(true);
     try {
-      const weekday = istWeekdaySun0();
-      const focusIndex = cashSessionFocusIndex(weekday);
-      const names = overnightBiasIndices(weekday, activeIndex).slice(0, 3);
+      const names = [...new Set([
+        ...(Array.isArray(enabledIndices) ? enabledIndices : []),
+        ...(activeIndex ? [activeIndex] : []),
+      ].filter(Boolean))];
+      const focusIndex = activeIndex || names[0] || "NIFTY";
       const today = todayIST();
       const marketStatusRes = await api.get("/market/status").catch((error) => {
         console.error("Desk AI market status failed; skipping OI refresh", error);
@@ -117,7 +120,6 @@ export default function DeskAiBar({
         skip_llm: !askAi || !force,
         index: focusIndex,
         session_focus: focusIndex,
-        weekday,
         vix: vix != null ? Number(vix) : undefined,
         vix_quote: extrasRes?.vix && typeof extrasRes.vix === "object" ? {
           source: extrasRes.vix.source,
@@ -149,7 +151,7 @@ export default function DeskAiBar({
     } finally {
       setBusy(false);
     }
-  }, [activeIndex, visible, askAi, isAdmin]);
+  }, [activeIndex, enabledIndices, visible, askAi, isAdmin]);
 
   useEffect(() => {
     if (!visible || !open) return undefined;
@@ -201,12 +203,19 @@ export default function DeskAiBar({
 
   if (!visible) return null;
 
-  const source = !isAdmin ? "market" : guide?.sample ? "sample" : guide?.source === "llm" ? "AI" : "rules";
+  const source = !isAdmin ? "market" : guide?.sample ? "sample" : guide?.source === "llm" ? "AI" : "market";
   const llmLive = source === "AI";
   const movers = filterCashHeavyMovers(outside?.movers || []);
-  const briefing = (outside?.briefing || guide?.guide || "").trim();
+  const briefing = (
+    outside?.briefing
+    || (guide?.source === "llm" || guide?.sample ? guide?.guide : "")
+    || ""
+  ).trim();
   const isPanel = variant === "panel";
-  const focusChip = cashSessionFocusLabel(istWeekdaySun0());
+  const enabledCount = new Set([
+    ...(Array.isArray(enabledIndices) ? enabledIndices : []),
+    ...(activeIndex ? [activeIndex] : []),
+  ].filter(Boolean)).size;
 
   const chrome = (
     <div className="flex items-center gap-2 flex-wrap min-w-0">
@@ -216,10 +225,10 @@ export default function DeskAiBar({
       </span>
       <span
         className="text-[10px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded-sm border border-emerald-200 bg-white text-emerald-800 dark:bg-slate-900 dark:text-emerald-200 dark:border-emerald-800"
-        data-testid="desk-ai-session-focus"
-        title="Weekly option calendar: Mon–Tue NIFTY, Wed–Thu SENSEX. Heavyweights stay NIFTY + BANKNIFTY."
+        data-testid="desk-ai-enabled-indices"
+        title="OI tape includes every enabled index."
       >
-        {focusChip}
+        {enabledCount} enabled {enabledCount === 1 ? "index" : "indices"}
       </span>
       <span
         className={`text-[10px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded-sm border ${
@@ -233,7 +242,7 @@ export default function DeskAiBar({
         }`}
         data-testid="desk-ai-source"
       >
-        {source === "sample" ? "Sample" : source === "market" ? "Market data" : llmLive ? "Live GPT" : "Rules"}
+        {source === "sample" ? "Sample" : source === "market" ? "Market data" : "Live GPT"}
       </span>
       {askAi && isAdmin ? (
         <button

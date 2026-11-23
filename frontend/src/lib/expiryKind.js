@@ -1,4 +1,5 @@
 /** Monthly vs weekly F&O expiry: NSE last Tuesday, BSE last Thursday. */
+import { isFullHolidayIST } from "./holidays.js";
 
 const TUESDAY = 2; // Date.getUTCDay(): Sun=0 … Tue=2
 const THURSDAY = 4;
@@ -27,13 +28,21 @@ export function lastWeekdayOfMonthUtc(year, month, weekdaySun0) {
   return dt.toISOString().slice(0, 10);
 }
 
+export function monthlyExpiryDateUtc(year, month, index = "NIFTY") {
+  let iso = lastWeekdayOfMonthUtc(year, month, monthlyExpiryWeekdayJs(index));
+  while (true) {
+    const [y, m, d] = iso.split("-").map(Number);
+    const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if (weekday !== 0 && weekday !== 6 && !isFullHolidayIST(iso)) return iso;
+    const previous = new Date(Date.UTC(y, m - 1, d - 1));
+    iso = previous.toISOString().slice(0, 10);
+  }
+}
+
 export function isMonthlyExpiry(iso, index = "NIFTY") {
   const p = ymdParts(iso);
   if (!p) return false;
-  const want = monthlyExpiryWeekdayJs(index);
-  const last = lastWeekdayOfMonthUtc(p.y, p.m, want);
-  const dt = new Date(Date.UTC(p.y, p.m - 1, p.d));
-  return dt.getUTCDay() === want && p.iso === last;
+  return p.iso === monthlyExpiryDateUtc(p.y, p.m, index);
 }
 
 export function expiryTag(iso, index = "NIFTY") {

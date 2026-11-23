@@ -68,7 +68,7 @@ import { computeDealerGammaFromSnapshots, formatGexExposure } from "@/lib/sellCa
 import { yearsToExpiry } from "@/lib/blackScholes";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { PanelRightOpen, PanelLeftOpen, ChevronLeft, ChevronRight, Play, HelpCircle, Bell, Eye, EyeOff } from "lucide-react";
-import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent as RadixTabsContent } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -105,10 +105,21 @@ import { atmWindow } from "@/lib/strikeRange";
 import {
   HOME_PAGE,
   BOOT_VISIBLE_PAGES,
+  activateDashboardPage,
   memberFeatureAllowed,
   pageAllowed,
   sanitizePageList,
 } from "@/lib/dashboardPages";
+
+// The responsive tab bar owns trigger IDs, so panels label themselves against those stable IDs.
+const TabsContent = ({ value, ...props }) => (
+  <RadixTabsContent
+    {...props}
+    id={`dashboard-panel-${value}`}
+    aria-labelledby={`dashboard-tab-${value}`}
+    value={value}
+  />
+);
 
 const INDICES = DESK_IDS;
 const POLL_OPTIONS = [15000, 30000, 60000];
@@ -992,7 +1003,7 @@ export default function Dashboard({ demoMode = false }) {
   );
 
   const updateHiddenDashboardPage = useCallback(async (pageId, hide) => {
-    if (!DASHBOARD_PAGE_IDS.has(pageId) || !tabOn(pageId)) return;
+    if (!DASHBOARD_PAGE_IDS.has(pageId) || !tabOn(pageId)) return false;
     const previous = hiddenDashboardPages;
     const next = normalizeHiddenDashboardPages(
       hide ? [...previous, pageId] : previous.filter((id) => id !== pageId),
@@ -1002,18 +1013,19 @@ export default function Dashboard({ demoMode = false }) {
       .map((page) => page.v);
     if (hide && eligiblePageIds.every((id) => next.includes(id))) {
       toast.error("Keep at least one dashboard page visible");
-      return;
+      return false;
     }
 
     setHiddenDashboardPages(next);
     if (!authState.is_member) {
       try {
         localStorage.setItem(DASHBOARD_HIDDEN_PAGES_LS, JSON.stringify(next));
+        return true;
       } catch {
         setHiddenDashboardPages(previous);
         toast.error("Could not save your dashboard page choices");
+        return false;
       }
-      return;
     }
 
     setSavingHiddenPages(true);
@@ -1031,9 +1043,11 @@ export default function Dashboard({ demoMode = false }) {
           preferences: data.preferences,
         },
       }));
+      return true;
     } catch (error) {
       setHiddenDashboardPages(previous);
       toast.error(error?.response?.data?.detail || "Could not save your dashboard page choices");
+      return false;
     } finally {
       setSavingHiddenPages(false);
     }
@@ -1105,12 +1119,29 @@ export default function Dashboard({ demoMode = false }) {
     });
   }, []);
 
-  const openHolidaysTab = useCallback(() => {
-    if (tabOn("holidays")) setActiveTab("holidays");
-  }, [tabOn]);
-  const openIndexEventsTab = useCallback(() => {
-    if (tabOn("index-events")) setActiveTab("index-events");
-  }, [tabOn]);
+  const openDashboardPage = useCallback(async (pageId, label) => {
+    const enabled = tabOn(pageId);
+    const opened = await activateDashboardPage(pageId, {
+      enabled,
+      hiddenPages: hiddenDashboardPages,
+      revealPage: (id) => updateHiddenDashboardPage(id, false),
+      setActivePage: setActiveTab,
+    });
+    if (!enabled) {
+      toast.error(pagesReady
+        ? `${label} is not enabled for this account`
+        : "Dashboard access is still loading. Try again shortly.");
+    }
+    return opened;
+  }, [hiddenDashboardPages, pagesReady, tabOn, updateHiddenDashboardPage]);
+  const openHolidaysTab = useCallback(
+    () => openDashboardPage("holidays", "Events calendar"),
+    [openDashboardPage],
+  );
+  const openIndexEventsTab = useCallback(
+    () => openDashboardPage("index-events", "Index Risk events"),
+    [openDashboardPage],
+  );
   const showImpactTile = true;
 
   // Dark mode -> toggle html.dark class + persist
@@ -3090,8 +3121,6 @@ export default function Dashboard({ demoMode = false }) {
                     key={quickStartRole}
                     audience={quickStartRole}
                     canOpenPositions={quickStartRole !== "admin" && tabOn("positions")}
-                    onOpenAdminConfig={quickStartRole === "admin" ? () => openAdminDialog("admin-configs") : undefined}
-                    onOpenCredentials={quickStartRole === "admin" ? () => setCredsOpen(true) : undefined}
                     onOpenPositions={quickStartRole !== "admin" && tabOn("positions")
                       ? () => setActiveTab("positions")
                       : undefined}
@@ -3728,7 +3757,7 @@ export default function Dashboard({ demoMode = false }) {
                   )}
 
                   {(tabOn("holidays")) && (
-                    <TabsContent value="holidays" className="mt-0">
+                    <TabsContent value="holidays" className="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
                     <HolidaysTab />
                   </TabsContent>
                   )}
@@ -3843,6 +3872,7 @@ export default function Dashboard({ demoMode = false }) {
                       onClearAlerts={handleClearAlerts}
                       canClearAlerts={authState.is_admin}
                       activeIndex={activeIndex}
+                      enabledIndices={enabledIndices}
                       filteredCurrent={filteredCurrent}
                       current={current}
                       previous={previous}
@@ -4013,6 +4043,7 @@ export default function Dashboard({ demoMode = false }) {
         open={deskAiMobileOpen}
         onOpenChange={setDeskAiMobileOpen}
         activeIndex={activeIndex}
+        enabledIndices={enabledIndices}
         isAdmin={!!authState.is_admin}
         demoMode={demoMode}
         showDeskAi={effectiveDeskAiShow}

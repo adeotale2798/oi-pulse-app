@@ -342,4 +342,41 @@ describe("MarketIntelPage direction assessment", () => {
     expect(container.querySelectorAll('a[href^="https://example.test/"]')).toHaveLength(0);
     expect(container.textContent).not.toContain("independent source");
   });
+
+  it("renders validated summary article links without interpreting feed HTML", async () => {
+    const defaultGet = api.get.getMockImplementation();
+    api.get.mockImplementation((url, ...args) => {
+      if (url === "/market-intel") {
+        return Promise.resolve({
+          data: {
+            items: [{
+              event_cluster_id: "summary-links",
+              title: "Economic update",
+              summary: 'Read <a href="https://publisher.test/story">the article</a>; <a href="javascript:alert(1)">unsafe link</a>.',
+              market_direction: "UNCLEAR",
+              impact_band: "LOW",
+            }],
+          },
+        });
+      }
+      return defaultGet(url, ...args);
+    });
+
+    await act(async () => {
+      root.render(<MarketIntelPage />);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const summary = container.querySelector('[data-testid="mi-event"] p');
+    const safeLink = summary.querySelector('a[href="https://publisher.test/story"]');
+    expect(safeLink?.textContent).toBe("the article");
+    expect(safeLink?.getAttribute("target")).toBe("_blank");
+    expect(safeLink?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(summary.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(summary.textContent).toContain("unsafe link");
+    expect(summary.textContent).not.toContain("<a href");
+  });
 });

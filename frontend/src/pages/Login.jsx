@@ -75,6 +75,7 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [termsRevision, setTermsRevision] = useState(null);
   const [busy, setBusy] = useState(false);
   const [memberAuthBusy, setMemberAuthBusy] = useState(false);
   const [pending, setPending] = useState(null);
@@ -176,6 +177,19 @@ export default function Login() {
       });
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    api.get("/legal/terms")
+      .then(({ data }) => {
+        if (active) setTermsRevision(data?.revision || null);
+      })
+      .catch((error) => {
+        console.error("[Login] could not load current Terms revision", error);
+        if (active) setTermsRevision(null);
+      });
+    return () => { active = false; };
+  }, []);
+
   // Handle Google OAuth redirect back (?code=...)
   useEffect(() => {
     const qs = new URLSearchParams(window.location.search);
@@ -267,6 +281,10 @@ export default function Login() {
       toast.error("Please accept the Terms & Disclaimers to continue.");
       return;
     }
+    if (!termsRevision) {
+      toast.error("The current Terms could not be verified. Please retry in a moment.");
+      return;
+    }
     setMemberAuthBusy(true);
     try {
       captureMembershipAttribution(
@@ -283,6 +301,7 @@ export default function Login() {
         password,
         confirm_password: confirmPassword,
         accepted_terms: true,
+        terms_revision: termsRevision,
         ...(Object.keys(attribution).length ? { attribution } : {}),
       });
       if (!data?.token) throw new Error("Account creation returned no session");

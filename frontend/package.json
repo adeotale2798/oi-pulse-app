@@ -1,6 +1,6 @@
 {
   "name": "oi-pulse",
-  "version": "22.0.4",
+  "version": "23.0.7",
   "private": true,
   "dependencies": {
     "@hookform/resolvers": "5.0.1",
@@ -65,6 +65,9 @@
     "build": "craco build",
     "test": "craco test",
     "test:jest": "craco test --watchAll=false --runInBand",
+    "test:coverage": "craco test --coverage --watchAll=false --runInBand",
+    "test:node": "node --experimental-loader ../scripts/frontend-test-loader.mjs --test",
+    "test:full": "yarn test:node && yarn test:coverage",
     "lint": "eslint src"
   },
   "browserslist": {

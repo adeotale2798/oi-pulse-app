@@ -221,6 +221,10 @@ paths, not forecasts. The prompt requires supplied evidence only, calls out
 source conflicts or insufficient coverage, and forbids invented prices,
 probabilities, or positions; the UI renders these sections and evidence
 freshness separately from the authoritative deterministic carry verdict.
+The carry verdict labels the state **Check live OI data** instead of implying a
+sized hold unless every enabled index has a valid session OI bias. Missing or
+incomplete OI stays explicit even when calendar or overnight-market inputs are
+available; independently cautious event verdicts remain in force.
 
 ## Auditable Desk AI and session brief
 

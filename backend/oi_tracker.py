@@ -301,6 +301,12 @@ def overlay_settings_doc(settings: Dict[str, Any], doc: Optional[Dict[str, Any]]
 ADMIN_RECOMMENDATIONS_MIGRATION_KEY = "_admin_recommendations_restored_v21_06"
 
 
+def straddle_tracking_indices(settings):
+    """Straddle history follows the configured OI universe, not a second toggle."""
+    enabled = settings.get("enabled_indices") if isinstance(settings, dict) else None
+    return list(dict.fromkeys(enabled or INDICES))
+
+
 class OITracker:
     def __init__(self, db):
         self.db = db
@@ -322,6 +328,7 @@ class OITracker:
         self.last_updated_at: Optional[str] = None
         self._instruments_loaded_at: Optional[datetime] = None
         self.settings: Dict[str, Any] = dict(DEFAULT_SETTINGS)
+        self._settings_save_lock = asyncio.Lock()
         self.selected_expiry: Dict[str, Optional[str]] = {i: None for i in INDICES}
         # Throttle straddle history to ~1 sample per straddle_poll_interval (default 15s).
         self._last_straddle_sample_at: Dict[str, datetime] = {}
@@ -567,6 +574,7 @@ class OITracker:
             "show_chart_signals", "position_mark_glow_after_close", "position_mark_glow_pct",
             "alert_toast_opacity",
             "overnight_popup_opacity", "market_intel_popup_opacity", "indicative_popup_opacity",
+            "weekday_dashboard_defaults", "lot_sizes", "show_suggestion",
             "desk_ai_show", "desk_ai_ask", "desk_ai_positions", "desk_ai_radar",
             "desk_ai_carry",
             "desk_ai_admin", "desk_ai_public",
@@ -579,6 +587,8 @@ class OITracker:
         }
         clean = {k: v for k, v in patch.items() if k in allowed}
         coerce_settings_types(clean)
+        if "enabled_indices" in clean:
+            clean["straddle_enabled_indices"] = list(clean["enabled_indices"])
         if "desk_ai_show" in clean:
             show = bool(clean["desk_ai_show"])
             clean["desk_ai_admin"] = show
@@ -586,17 +596,27 @@ class OITracker:
         # Explicit alert-index change → mark as today's override
         if "alert_enabled_indices" in clean:
             clean["alert_indices_override_date"] = now_ist().date().isoformat()
-        prev_enabled = list(self.settings.get("enabled_indices") or [])
-        self.settings.update(clean)
-        coerce_settings_types(self.settings)
-        await self.db.settings.update_one(
-            {"_id": "alerts"}, {"$set": clean}, upsert=True
-        )
-        if "market_open_ist" in clean or "market_close_ist" in clean or "cas_iep_enabled" in clean or "cas_iep_start_ist" in clean or "cas_iep_end_ist" in clean or "cas_iep_interval_seconds" in clean or "cas_iep_force" in clean:
-            self._apply_market_hours()
-        if "mcx_desk_on" in clean:
-            self._apply_mcx_desk_flag()
-        next_enabled = list(self.settings.get("enabled_indices") or [])
+        async with self._settings_save_lock:
+            prev_enabled = list(self.settings.get("enabled_indices") or [])
+            # Callers read this object immediately, so failed DB writes must not appear saved.
+            await self.db.settings.update_one(
+                {"_id": "alerts"}, {"$set": clean}, upsert=True
+            )
+            self.settings.update(clean)
+            coerce_settings_types(self.settings)
+            if (
+                "market_open_ist" in clean
+                or "market_close_ist" in clean
+                or "cas_iep_enabled" in clean
+                or "cas_iep_start_ist" in clean
+                or "cas_iep_end_ist" in clean
+                or "cas_iep_interval_seconds" in clean
+                or "cas_iep_force" in clean
+            ):
+                self._apply_market_hours()
+            if "mcx_desk_on" in clean:
+                self._apply_mcx_desk_flag()
+            next_enabled = list(self.settings.get("enabled_indices") or [])
         if "enabled_indices" in clean and next_enabled != prev_enabled:
             try:
                 await self.seed_default_expiries()
@@ -942,7 +962,8 @@ class OITracker:
         """Lock nearest unexpired expiry for every enabled index.
 
         Re-seeds when missing, when force_roll=True (morning / after instrument
-        reload), or when the currently selected expiry is already past.
+        reload), when the selected expiry is past, or when it disappeared from
+        the current instrument dump (for example after a holiday shift).
         """
         if self.mode != "kite" or not self.kite_service:
             return
@@ -953,6 +974,7 @@ class OITracker:
                 continue
             current = self.selected_expiry.get(idx)
             need = force_roll or not current
+            current_iso = str(current or "")[:10]
             if current and not need:
                 try:
                     from datetime import date as _date, datetime as _datetime
@@ -965,16 +987,17 @@ class OITracker:
                         need = True
                 except Exception:
                     need = True
-            if not need:
-                continue
             try:
                 dates = await asyncio.wait_for(
                     asyncio.to_thread(self.kite_service.list_expiries, idx),
                     timeout=15,
                 )
-                if dates:
-                    self.selected_expiry[idx] = dates[0]
-                    logger.info("Seeded default expiry for %s → %s", idx, dates[0])
+                available = [str(value)[:10] for value in (dates or []) if value]
+                if current and current_iso not in available:
+                    need = True
+                if need and available:
+                    self.selected_expiry[idx] = available[0]
+                    logger.info("Seeded default expiry for %s → %s", idx, available[0])
             except Exception as e:
                 logger.warning("seed_default_expiries(%s) failed: %s", idx, e)
 
@@ -1415,10 +1438,9 @@ class OITracker:
             except Exception as e:
                 logger.debug("market memory capture %s: %s", idx, e)
 
-            # persist straddle samples for the chosen expiry (admin-selected indices only)
+            # Keep history warm for every enabled index so charts do not depend on being opened.
             try:
-                straddle_enabled = self.settings.get("straddle_enabled_indices") or ["NIFTY", "SENSEX"]
-                if idx in straddle_enabled:
+                if idx in straddle_tracking_indices(self.settings):
                     await self._store_straddle_sample(idx, snap)
             except Exception as e:
                 logger.debug(

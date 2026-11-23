@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Iterable, List, Optional, Union
+
+from market_hours import is_full_holiday
 
 TUESDAY = 1
 THURSDAY = 3
@@ -29,6 +31,14 @@ def last_weekday_of_month(year: int, month: int, weekday: int) -> date:
     return date(year, month, last - ((d.weekday() - int(weekday)) % 7))
 
 
+def monthly_expiry_date(year: int, month: int, index: Any = "NIFTY") -> date:
+    """Move a normal monthly expiry to the preceding NSE session when closed."""
+    expiry = last_weekday_of_month(year, month, monthly_expiry_weekday(index))
+    while expiry.weekday() >= 5 or is_full_holiday(datetime.combine(expiry, datetime.min.time())):
+        expiry -= timedelta(days=1)
+    return expiry
+
+
 def monthly_expiry_weekday(index: Any) -> int:
     u = str(index or "").upper().replace(" ", "")
     if "SENSEX" in u or u == "BANKEX":
@@ -43,8 +53,7 @@ def is_monthly_expiry(raw: DateLike, index: Any = "NIFTY") -> bool:
     d = _as_date(raw)
     if d is None:
         return False
-    wd = monthly_expiry_weekday(index)
-    return d.weekday() == wd and d == last_weekday_of_month(d.year, d.month, wd)
+    return d == monthly_expiry_date(d.year, d.month, index)
 
 
 def expiry_tag(raw: DateLike, index: Any = "NIFTY") -> str:

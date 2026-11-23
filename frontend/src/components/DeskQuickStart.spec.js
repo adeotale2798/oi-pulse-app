@@ -20,21 +20,12 @@ describe("role-aware desk quick start", () => {
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
 
-  it("shows Admin setup actions only to Admin", async () => {
+  it("does not render the Admin quick start", async () => {
     await act(async () => {
-      root.render(
-        <DeskQuickStart
-          audience="admin"
-          onOpenAdminConfig={jest.fn()}
-          onOpenCredentials={jest.fn()}
-        />,
-      );
+      root.render(<DeskQuickStart audience="admin" />);
     });
 
-    expect(container.textContent).toContain("ADMIN DESK");
-    expect(container.textContent).toContain("Open publisher broker settings");
-    expect(container.querySelector("[data-testid='desk-quick-start']")).not.toBeNull();
-    expect(container.textContent).not.toContain("Connect your own broker");
+    expect(container.querySelector("[data-testid='desk-quick-start']")).toBeNull();
   });
 
   it("keeps guest guidance separate from publisher OI and offers only entitled Positions", async () => {
@@ -80,7 +71,7 @@ describe("role-aware desk quick start", () => {
     expect(window.localStorage.getItem("oiDeskQuickStartDismissed:v1:guest")).toBe("1");
     expect(container.querySelector("[data-testid='desk-quick-start']")).toBeNull();
 
-    await act(async () => root.render(<DeskQuickStart key="admin" audience="admin" />));
+    await act(async () => root.render(<DeskQuickStart key="member" audience="member" />));
     expect(container.querySelector("[data-testid='desk-quick-start']")).not.toBeNull();
   });
 });

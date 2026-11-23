@@ -1,6 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
 import server
 from oi_tracker import OITracker
 from starlette.requests import Request
@@ -31,6 +32,14 @@ class SettingsTracker:
         return patch
 
 
+def make_tracker(settings, collection):
+    tracker = OITracker.__new__(OITracker)
+    tracker.settings = settings
+    tracker.db = SimpleNamespace(settings=collection)
+    tracker._settings_save_lock = asyncio.Lock()
+    return tracker
+
+
 def test_market_memory_setting_defaults_on_in_config(monkeypatch):
     monkeypatch.setattr(server, "_live_settings", lambda: {})
     monkeypatch.setattr(server, "tracker", None)
@@ -59,10 +68,8 @@ def test_market_memory_setting_is_persisted_by_tracker():
         async def update_one(self, query, update, upsert):
             self.update = (query, update, upsert)
 
-    tracker = OITracker.__new__(OITracker)
-    tracker.settings = {}
     collection = SettingsCollection()
-    tracker.db = SimpleNamespace(settings=collection)
+    tracker = make_tracker({}, collection)
 
     asyncio.run(tracker.save_settings({"show_market_memory": False}))
 
@@ -96,10 +103,8 @@ def test_tracker_persists_trade_cycle_saving_preference():
         async def update_one(self, query, update, upsert):
             self.update = (query, update, upsert)
 
-    tracker = OITracker.__new__(OITracker)
-    tracker.settings = {"trade_cycle_saving_enabled": True}
     collection = SettingsCollection()
-    tracker.db = SimpleNamespace(settings=collection)
+    tracker = make_tracker({"trade_cycle_saving_enabled": True}, collection)
 
     asyncio.run(tracker.save_settings({"trade_cycle_saving_enabled": False}))
 
@@ -118,10 +123,8 @@ def test_site_walkthrough_setting_is_persisted_by_tracker():
         async def update_one(self, query, update, upsert):
             self.update = (query, update, upsert)
 
-    tracker = OITracker.__new__(OITracker)
-    tracker.settings = {"sitewalkthrough_enabled": True}
     collection = SettingsCollection()
-    tracker.db = SimpleNamespace(settings=collection)
+    tracker = make_tracker({"sitewalkthrough_enabled": True}, collection)
 
     asyncio.run(tracker.save_settings({"sitewalkthrough_enabled": False}))
 
@@ -140,3 +143,57 @@ def test_site_walkthrough_setting_is_persisted_by_tracker():
         {"$set": {"sitewalkthrough_enabled": True}},
         True,
     )
+
+
+def test_admin_settings_persist_every_currently_exposed_control(monkeypatch):
+    class SettingsCollection:
+        def __init__(self):
+            self.update = None
+
+        async def update_one(self, query, update, upsert):
+            self.update = (query, update, upsert)
+
+    collection = SettingsCollection()
+    tracker = make_tracker(
+        {
+            "weekday_dashboard_defaults": {},
+            "lot_sizes": {},
+            "show_suggestion": True,
+        },
+        collection,
+    )
+    monkeypatch.setattr(server, "tracker", tracker)
+
+    result = asyncio.run(server.update_settings(
+        server.SettingsIn(
+            weekday_dashboard_defaults={"0": "NIFTY", "1": "SENSEX"},
+            lot_sizes={"NIFTY": 50},
+            show_suggestion=False,
+        ),
+        _admin=True,
+    ))
+
+    expected = {
+        "weekday_dashboard_defaults": {"0": "NIFTY", "1": "SENSEX"},
+        "lot_sizes": {"NIFTY": 50},
+        "show_suggestion": False,
+    }
+    assert {key: result[key] for key in expected} == expected
+    assert {key: tracker.settings[key] for key in expected} == expected
+    assert collection.update[1]["$set"] == expected
+
+
+def test_failed_settings_write_does_not_change_live_settings():
+    class FailingSettingsCollection:
+        async def update_one(self, *_args, **_kwargs):
+            raise RuntimeError("database unavailable")
+
+    tracker = make_tracker(
+        {"show_suggestion": True},
+        FailingSettingsCollection(),
+    )
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        asyncio.run(tracker.save_settings({"show_suggestion": False}))
+
+    assert tracker.settings["show_suggestion"] is True

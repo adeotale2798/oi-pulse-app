@@ -9,7 +9,7 @@ export function initialRightPanelOpen(savedValue, isWideViewport) {
 
 export function getDeskQuickStartAudience(authState, demoMode = false) {
   if (demoMode) return null;
-  if (authState?.is_admin) return "admin";
+  if (authState?.is_admin) return null;
   if (authState?.is_member) return "member";
   if (authState?.is_guest) return "guest";
   return null;

@@ -19,6 +19,7 @@ assert.equal(strikeFromRow({ tradingsymbol: "NIFTY2692223350PE" }), 23350);
 assert.equal(parseOptionSymbol("NIFTY2692223350PE").expiry, "2026-09-22");
 assert.equal(parseOptionSymbol("NIFTY26SEP2223350PE").expiry, "2026-09-22");
 assert.equal(parseOptionSymbol("NIFTY26SEP2223350PE").strike, 23350);
+assert.equal(parseOptionSymbol("NIFTY26NOV25000CE").expiry, "2026-11-23");
 assert.equal(parseOptionSymbol("SENSEX2600174000CE").expiry, "2026-10-01");
 assert.equal(parseOptionSymbol("SENSEX26O0174000CE").expiry, "2026-10-01");
 assert.equal(parseOptionSymbol("SENSEX26N0171500PE").expiry, "2026-11-01");
@@ -46,6 +47,9 @@ assert.ok(!nifty.some((m) => m.strike === 80000));
 assert.ok(!nifty.some((m) => m.strike === 24000));
 assert.equal(openOiMarks(rows, "NIFTY", "2026-09-29").some((m) => m.strike === 25000), true);
 assert.equal(openOiMarks(rows, "NIFTY", "2026-10-27").some((m) => m.strike === 24000 && m.side === "PE"), true);
+assert.equal(openOiMarks([
+  { index: "NIFTY", tradingsymbol: "NIFTY26NOV25000CE", quantity: -65, lot_size: 65 },
+], "NIFTY", "2026-11-23").some((m) => m.strike === 25000 && m.side === "CE"), true);
 const sensexShorts = openOiMarks([
   { tradingsymbol: "SENSEX2600174000CE", index: "SENSEX", quantity: -300, lot_size: 20 },
   { tradingsymbol: "SENSEX2600171500PE", index: "SENSEX", quantity: -300, lot_size: 20 },

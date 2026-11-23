@@ -2,6 +2,7 @@
 
 import { optionSide } from "./optionSide.js";
 import { isOpenPositionRow, hedgeUnderlying, quantityToLots } from "./positionHedge.js";
+import { monthlyExpiryDateUtc } from "./expiryKind.js";
 
 const MON = {
   JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
@@ -34,7 +35,12 @@ export function parseOptionSymbol(ts) {
   }
   const monthly = s.match(/^([A-Z]+)(\d{2})([A-Z]{3})(\d{4,6})(CE|PE)$/);
   if (monthly && MON[monthly[3]]) {
-    return { strike: Number(monthly[4]), side: monthly[5], expiry: null };
+    const yyyy = 2000 + Number(monthly[2]);
+    return {
+      strike: Number(monthly[4]),
+      side: monthly[5],
+      expiry: monthlyExpiryDateUtc(yyyy, MON[monthly[3]], monthly[1]),
+    };
   }
   const compactCe = s.match(/^([A-Z]+)(\d{2})([0-9OND])(\d{2})(\d{4,6})(CE|PE)$/);
   if (compactCe) {

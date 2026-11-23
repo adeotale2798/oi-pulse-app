@@ -78,6 +78,36 @@ describe("Admin guest sign-in setting", () => {
     }));
   });
 
+  it("does not report a persisted settings write as failed when only the follow-up reload fails", async () => {
+    let configCalls = 0;
+    api.get.mockImplementation((path) => {
+      if (path === "/admin/platform/config") {
+        configCalls += 1;
+        return configCalls === 1
+          ? Promise.resolve({ data: { brokers: [] } })
+          : Promise.reject({ response: { data: { detail: "reload unavailable" } } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    api.post.mockResolvedValue({ data: { ok: true } });
+
+    await act(async () => {
+      root.render(<AdminSettings />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent.includes("Save")).click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(api.post).toHaveBeenCalledWith("/admin/platform/config", expect.any(Object));
+    expect(toast.success).not.toHaveBeenCalledWith("Settings saved");
+    expect(toast.error).toHaveBeenCalledWith(
+      "Settings saved, but could not reload them. Refresh this page to confirm.",
+    );
+  });
+
   it("saves site walkthrough availability immediately using the shared dashboard setting", async () => {
     api.get.mockResolvedValue({ data: { sitewalkthrough_enabled: false, brokers: [] } });
     api.post.mockResolvedValue({ data: { sitewalkthrough_enabled: true } });
@@ -189,9 +219,17 @@ describe("Admin guest sign-in setting", () => {
   });
 
   it("shows a clear load error and retries the configuration request", async () => {
-    api.get
-      .mockRejectedValueOnce({ code: "ECONNABORTED" })
-      .mockResolvedValueOnce({ data: { brokers: [] } });
+    let configCalls = 0;
+    api.get.mockImplementation((path) => {
+      if (path === "/admin/platform/config") {
+        configCalls += 1;
+        return configCalls === 1
+          ? Promise.reject({ code: "ECONNABORTED" })
+          : Promise.resolve({ data: { brokers: [] } });
+      }
+      if (path === "/legal/terms") return Promise.resolve({ data: { revision: "2026-11-23" } });
+      return Promise.resolve({ data: { items: [] } });
+    });
 
     await act(async () => {
       root.render(<AdminSettings />);
@@ -209,8 +247,69 @@ describe("Admin guest sign-in setting", () => {
       await Promise.resolve();
     });
 
-    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(api.get.mock.calls.filter(([path]) => path === "/admin/platform/config")).toHaveLength(2);
     expect(container.querySelector('[data-testid="admin-settings-load-error"]')).toBeNull();
     expect(container.textContent).toContain("Admin Settings");
+  });
+
+  it("switches between configuration, Terms, and feedback instead of stacking their panels", async () => {
+    api.get.mockImplementation((path) => {
+      if (path === "/admin/platform/config") return Promise.resolve({ data: { brokers: [] } });
+      if (path === "/legal/terms") {
+        return Promise.resolve({ data: { revision: "2026-11-23", content: "Published Terms content." } });
+      }
+      if (path === "/admin/feedback") return Promise.resolve({ data: { items: [] } });
+      return Promise.resolve({ data: {} });
+    });
+
+    await act(async () => {
+      root.render(<AdminSettings />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const configuration = container.querySelector('[data-testid="admin-settings-panel-configuration"]');
+    const terms = container.querySelector('[data-testid="admin-settings-panel-terms"]');
+    const feedback = container.querySelector('[data-testid="admin-settings-panel-feedback"]');
+    const configurationContent = container.querySelector('[data-testid="admin-settings-configuration-content"]');
+    const termsContent = container.querySelector('[data-testid="admin-settings-terms-content"]');
+    const feedbackContent = container.querySelector('[data-testid="admin-settings-feedback-content"]');
+    expect(configurationContent.hidden).toBe(false);
+    expect(termsContent.hidden).toBe(true);
+    expect(feedbackContent.hidden).toBe(true);
+    expect(api.get).toHaveBeenCalledWith("/legal/terms");
+    expect(api.get).toHaveBeenCalledWith("/admin/feedback", { params: undefined });
+
+    await act(async () => {
+      terms.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(terms.getAttribute("aria-pressed")).toBe("true");
+    expect(termsContent.hidden).toBe(false);
+    expect(configurationContent.hidden).toBe(true);
+    expect(feedbackContent.hidden).toBe(true);
+    const termsInput = termsContent.querySelector("textarea[aria-label='Terms and Disclaimers content']");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(termsInput, "Edited Terms draft.");
+      termsInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      feedback.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(feedback.getAttribute("aria-pressed")).toBe("true");
+    expect(feedbackContent.hidden).toBe(false);
+    expect(termsContent.hidden).toBe(true);
+    expect(configurationContent.hidden).toBe(true);
+    await act(async () => terms.click());
+    expect(termsContent.hidden).toBe(false);
+    expect(termsContent.querySelector("textarea[aria-label='Terms and Disclaimers content']").value)
+      .toBe("Edited Terms draft.");
+
+    await act(async () => configuration.click());
+    expect(configuration.getAttribute("aria-pressed")).toBe("true");
+    expect(configurationContent.hidden).toBe(false);
+    expect(termsContent.hidden).toBe(true);
+    expect(feedbackContent.hidden).toBe(true);
   });
 });

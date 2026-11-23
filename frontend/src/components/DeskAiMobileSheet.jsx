@@ -13,6 +13,7 @@ export default function DeskAiMobileSheet({
   open,
   onOpenChange,
   activeIndex,
+  enabledIndices = [],
   showDeskAi,
   onDeskAiChange,
   isAdmin = false,
@@ -44,6 +45,7 @@ export default function DeskAiMobileSheet({
           {showDeskAi && (isAdmin || demoMode) ? (
             <DeskAiBar
               activeIndex={activeIndex}
+              enabledIndices={enabledIndices}
               visible
               askAi
               variant="panel"

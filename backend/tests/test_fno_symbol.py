@@ -19,6 +19,12 @@ def test_monthly():
     assert p["expiry_kind"] == "monthly"
 
 
+def test_monthly_nifty_symbol_uses_holiday_adjusted_expiry():
+    p = parse_fno_option_symbol("NIFTY26NOV25000CE")
+    assert p is not None
+    assert p["expiry_iso"] == "2026-11-23"
+
+
 def test_sensex_monthly():
     p = parse_fno_option_symbol("SENSEX26AUG81000CE")
     assert p is not None

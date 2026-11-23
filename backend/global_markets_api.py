@@ -1,7 +1,7 @@
 """Global Markets routes.  Quotes are served from the centralized background cache."""
 from typing import Any, Dict
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from pydantic import BaseModel
 
 def _public_overview(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -61,8 +61,11 @@ def mount(api_router, *, require_desk_user, require_admin, require_member_featur
 
     @api_router.post("/global-markets/config")
     async def global_market_config_save(payload: InstrumentConfigIn, _admin: bool = Depends(require_admin)):
+        db = _db()
+        if db is None:
+            raise HTTPException(503, "DB unavailable")
         prefs = await global_markets.save_prefs(
-            _db(),
+            db,
             {
                 "fmp_api_key": payload.fmp_api_key,
                 "clear_fmp_key": payload.clear_fmp_key,
@@ -74,7 +77,7 @@ def mount(api_router, *, require_desk_user, require_admin, require_member_featur
                 ),
             },
         )
-        return {"items": await global_markets.save_instrument_config(_db(), payload.instruments), "prefs": prefs}
+        return {"items": await global_markets.save_instrument_config(db, payload.instruments), "prefs": prefs}
 
     @api_router.post("/global-markets/test")
     async def global_market_test(_admin: bool = Depends(require_admin)):

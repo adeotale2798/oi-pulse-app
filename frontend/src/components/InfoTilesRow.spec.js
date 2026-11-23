@@ -34,7 +34,7 @@ jest.mock("@/components/FiiDiiBadge", () => ({
 
 jest.mock("@/components/MarketEventsBadge", () => ({
   __esModule: true,
-  default: ({ open, onOpenChange }) => {
+  default: ({ open, onOpenChange, onClick }) => {
     const React = require("react");
     return React.createElement(React.Fragment, null,
       React.createElement("button", {
@@ -42,7 +42,14 @@ jest.mock("@/components/MarketEventsBadge", () => ({
         "data-testid": "events-toggle",
         onClick: () => onOpenChange(!open),
       }, "Events"),
-      open ? React.createElement("div", { "data-testid": "events-menu" }, "Events menu") : null,
+      open ? React.createElement(React.Fragment, null,
+        React.createElement("div", { "data-testid": "events-menu" }, "Events menu"),
+        React.createElement("button", {
+          type: "button",
+          "data-testid": "events-full-calendar",
+          onClick,
+        }, "See full calendar"),
+      ) : null,
     );
   },
 }));
@@ -117,5 +124,21 @@ describe("InfoTilesRow dropdown menus", () => {
       expect(container.querySelector(`[data-testid="${id}-menu"]`)).toBeNull();
       expect(container.querySelector(`[data-testid="${otherId}-menu"]`)).not.toBeNull();
     }
+  });
+
+  it("routes the Events calendar shortcut to its dashboard page", async () => {
+    const onOpenHolidays = jest.fn();
+    await act(async () => {
+      root.render(<InfoTilesRow onOpenHolidays={onOpenHolidays} />);
+    });
+
+    await act(async () => {
+      container.querySelector('[data-testid="events-toggle"]').click();
+    });
+    await act(async () => {
+      container.querySelector('[data-testid="events-full-calendar"]').click();
+    });
+
+    expect(onOpenHolidays).toHaveBeenCalledTimes(1);
   });
 });

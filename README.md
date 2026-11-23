@@ -23,8 +23,9 @@ The publisher's broker session polls the option chain on a cadence you set (15 /
 | **Market Intelligence** | News with a simple index risk, tentative direction, and main headline first; shows today's NSE-scheduled constituent results with a precise result-news found / not found match |
 | **Positions** | Live F&O and MCX broker book (admin publisher session, or guest’s own broker); the P&L journal follows the MCX session even when MCX OI polling is disabled |
 | **Alerts / Activity** | Server reversal alerts + session tape; newly arriving high-impact Market Intel stories also show an in-app alert and, when enabled, a browser notification while the desk is in the background |
-| **Events / Index Risk** | Scheduled constituent calendar plus current Market Intel event exposure for the selected index (upload stamps stay admin-only) |
+| **Events / Index Risk** | Monthly calendar combining NSE holidays and economic events, plus scheduled constituent context and current Market Intel exposure (upload stamps stay admin-only) |
 | **Straddle** | ATM straddle premium path |
+| **Account feedback** | Private issue reports and feature requests with optional screenshots; Admin reviews and replies in Admin Settings |
 | **Market Memory** | Recent, recency-weighted reactions around price levels, derived from existing OI snapshots |
 | **CAS Expiry** | Classic 15:28 SELL-both, plus **15:20 Auto Trade** (one ATM BUY). Runbook: [docs/CAS_AUTO_TRADE_15_20.md](docs/CAS_AUTO_TRADE_15_20.md) |
 | **Trade journal** | Admin daily P&L journal; Pro users get a separate private notes journal |
@@ -52,7 +53,8 @@ React desk  ◄── /api/config + /api/settings ──┘
 1. NSE pre-market starts at **09:00 IST**; OI polling starts at **09:15** and runs through the configured close (default 15:40). The desk labels the 09:00–09:15 period **Pre-market**, not stale. GIFT Nifty keeps its own sessions.
 2. **Change windows** compare the latest snapshot to one ~N minutes earlier (never yesterday’s session).
 3. **Fresh Pull** (admin) wipes today’s OI board and takes one live tick per enabled index.
-4. **Auth**: admin password session (`X-Admin-Token`); members can use verified Google OAuth or an email/password account, both issuing browser-persisted 30-day sessions that refresh while active. Email/password signup is governed by the Admin membership-signup switch and requires Terms acceptance; passwords are salted and hashed. No email verification or password-reset email is available because no outbound mail provider is configured, and Google identities are not silently merged with unverified password accounts. Guest sign-in (`X-Guest-Token`) remains separate, is controlled by the Admin Settings → Google Sign-In guest switch and the Public access window, defaults off, and can be disabled for new entry without revoking existing sessions.
+4. **Auth**: admin password session (`X-Admin-Token`); members can use verified Google OAuth or an email/password account, both issuing browser-persisted 30-day sessions that refresh while active. Email/password signup is governed by the Admin membership-signup switch and requires acceptance of the current Terms revision; passwords are salted and hashed. No email verification or password-reset email is available because no outbound mail provider is configured, and Google identities are not silently merged with unverified password accounts. Guest sign-in (`X-Guest-Token`) remains separate, is controlled by the Admin Settings → Google Sign-In guest switch and the Public access window, defaults off, and can be disabled for new entry without revoking existing sessions.
+5. **Terms and feedback**: first-time signed-in users accept the current Terms once. Admin can publish a revised version from Admin Settings; returning users receive an in-app review notice. Members and guests can report issues or send suggestions from their account/profile menu; their reports and replies are private to the submitter and Admin.
 
 ## Membership
 
@@ -214,6 +216,36 @@ yarn start
 ```
 
 Full env: [docs/LOCAL_SETUP.md](docs/LOCAL_SETUP.md). CAS 15:20 Auto Trade (admin clocks, Live vs Paper, trade logic): [docs/CAS_AUTO_TRADE_15_20.md](docs/CAS_AUTO_TRADE_15_20.md). Leaving Emergent / Oracle Cloud / GoDaddy DNS: [docs/HOSTING.md](docs/HOSTING.md). Optional Admin LLM over market and position context: [docs/AI.md](docs/AI.md). Domain shortlist: [docs/DOMAINS.md](docs/DOMAINS.md).
+
+## Running the full test suite
+
+Install backend development test tools once:
+
+```powershell
+python -m pip install -r backend/requirements-dev.txt
+```
+
+From the repository root, run the repeatable full validation suite:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1
+```
+
+This runs all isolated backend tests with line/branch coverage, all standalone
+frontend Node assertion tests and Jest tests with coverage, frontend lint, and
+the production build. Coverage
+reports are written to `backend/htmlcov/index.html` and
+`frontend/coverage/lcov-report/index.html`; missing line numbers are also shown
+in the terminal. To run a side separately, use `python -m pytest --cov=. --cov-branch --cov-report=term-missing:skip-covered --cov-report=html` from `backend/`, or `yarn test:full` from `frontend/`.
+
+Coverage is not yet 100% across the entire application; the full reports expose
+remaining untested lines rather than hiding them behind a passing test count.
+The runner currently enforces 100% line/branch coverage for the feedback and
+expiry backend helpers, and 100% line coverage for the frontend expiry helper.
+
+The root-level `backend_test*.py` scripts are live-service smoke tests, not part
+of this isolated suite; some call preview APIs or perform writes. Do not run
+those as part of routine local testing.
 
 ## Public product walkthrough
 

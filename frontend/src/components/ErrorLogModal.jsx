@@ -41,9 +41,9 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
   const [rows, setRows] = useState([]);
   const [sources, setSources] = useState([]);
   const [srcFilter, setSrcFilter] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
-  const [stored, setStored] = useState(0);
+  const [stored, setStored] = useState(null);
   const [oldest, setOldest] = useState(null);
   const [newest, setNewest] = useState(null);
   const [purgeDays, setPurgeDays] = useState(1);
@@ -142,14 +142,17 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
           </DialogDescription>
         </DialogHeader>
         <div className="text-[11px] text-slate-600 whitespace-normal break-words" data-testid="error-log-stats">
-          Stored in Mongo <code>error_logs</code>: <b>{stored}</b> records
+          Stored in Mongo <code>error_logs</code>: <b>{stored == null ? (loading ? "Loading…" : err ? "Unavailable" : 0) : stored}</b>
+          {stored == null && (loading || err) ? null : stored === 1 ? " record" : " records"}
           {oldest ? <> from {fmtDay(oldest)} to {fmtDay(newest)}</> : null}.
         </div>
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
           <Button type="button" size="sm" variant="outline" onClick={() => load(srcFilter)} disabled={loading}>
             {loading ? "Loading…" : "Refresh"}
           </Button>
-          <span className="text-[11px] text-slate-500">{rows.length} shown</span>
+          <span className="text-[11px] text-slate-500" data-testid="error-log-visible-count">
+            {loading ? "Loading…" : err ? "Unavailable" : `${rows.length} shown`}
+          </span>
           <Button
             type="button"
             size="sm"

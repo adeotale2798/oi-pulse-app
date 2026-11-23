@@ -84,14 +84,17 @@ describe("AuthGate disabled-plan access", () => {
   });
 
   it("keeps dashboard access available when Basic is enabled", async () => {
-    api.get.mockResolvedValue({ data: {
-      is_member: true,
-      membership: { plan: "normal", enabled: true, features: ["oi_change"] },
-    } });
+    api.get.mockImplementation((path) => Promise.resolve({
+      data: path === "/auth/state"
+        ? { is_member: true, membership: { plan: "normal", enabled: true, features: ["oi_change"] } }
+        : path === "/legal/terms"
+          ? { revision: "2026-11-23" }
+          : { revision: "2026-11-23", accepted: true, has_previous_acceptance: true, notice_due: false },
+    }));
 
     await act(async () => {
       root.render(<AuthGate><div data-testid="member-dashboard">Desk</div></AuthGate>);
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
     expect(container.querySelector("[data-testid='member-dashboard']")).not.toBeNull();
@@ -99,20 +102,47 @@ describe("AuthGate disabled-plan access", () => {
   });
 
   it("restores an authenticated Google member directly to the dashboard", async () => {
-    api.get.mockResolvedValue({ data: {
-      requires_login: false,
-      is_admin: false,
-      is_guest: false,
-      is_member: true,
-      membership: { plan: "normal", enabled: true, features: ["oi_change"] },
-    } });
+    api.get.mockImplementation((path) => Promise.resolve({
+      data: path === "/auth/state"
+        ? {
+            requires_login: false,
+            is_admin: false,
+            is_guest: false,
+            is_member: true,
+            membership: { plan: "normal", enabled: true, features: ["oi_change"] },
+          }
+        : path === "/legal/terms"
+          ? { revision: "2026-11-23" }
+          : { revision: "2026-11-23", accepted: true, has_previous_acceptance: true, notice_due: false },
+    }));
 
     await act(async () => {
       root.render(<AuthGate><div data-testid="member-dashboard">Desk</div></AuthGate>);
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
     expect(api.get).toHaveBeenCalledWith("/auth/state", { timeout: 2500 });
     expect(container.querySelector("[data-testid='member-dashboard']")).not.toBeNull();
+  });
+
+  it("keeps the local bypass warning clear of the mobile navigation dock", async () => {
+    api.get.mockImplementation((path) => Promise.resolve({
+      data: path === "/auth/state"
+        ? { is_admin: true, local_dev_admin_bypass: true }
+        : path === "/legal/terms"
+          ? { revision: "2026-11-23" }
+          : { revision: "2026-11-23", accepted: true, has_previous_acceptance: true, notice_due: false },
+    }));
+
+    await act(async () => {
+      root.render(<AuthGate><div data-testid="admin-dashboard">Desk</div></AuthGate>);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const warning = container.querySelector('[role="status"]');
+    expect(warning.textContent).toContain("Local development");
+    expect(warning.className).toContain("bottom-24");
+    expect(warning.className).toContain("z-30");
+    expect(warning.className).toContain("md:z-[100]");
   });
 });

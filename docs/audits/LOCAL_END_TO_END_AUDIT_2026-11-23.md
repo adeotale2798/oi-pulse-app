@@ -130,3 +130,118 @@ These are product opportunities, not confirmed defects:
 
 For the repeatable safety and evidence requirements, see
 [END_TO_END_AUDIT.md](../END_TO_END_AUDIT.md).
+
+## Follow-up pass — V23.01 source, 2026-11-23
+
+This later pass supplements the earlier V22.03 runtime audit above; it does not
+replace its distinct environment observations. The source tree is now V23.01.
+The existing local backend returned HTTP 200 from `/api/version` with V23.01.
+No service was restarted.
+
+The public `/sitewalkthrough` route currently displayed the configured
+maintenance notice, so its dashboard preview was unavailable in this pass.
+Authenticated Admin/member/guest dashboard behavior and post-fix browser
+navigation could not be verified without credentials or changing the local
+maintenance configuration. The earlier walkthrough findings remain separate.
+
+### Findings updated
+
+#### AUD-001 — Carry brief can affirm holdability without live OI evidence
+
+- **Severity/status:** High · fixed in V23.01 source.
+- **Confidence:** 10/10 for the code path and regression coverage.
+- **Fix:** The carry verdict now requires valid session OI evidence for every
+  enabled index before describing an overnight hold as sized. Missing or
+  incomplete evidence displays **Check live OI data** and suppresses the
+  affirmative hold score label. Independent high-risk event guidance remains
+  cautious.
+- **References:** [overnightBrief.js](../../frontend/src/lib/overnightBrief.js),
+  [OvernightGapBrief.jsx](../../frontend/src/components/OvernightGapBrief.jsx),
+  [carryFocus.js](../../frontend/src/lib/carryFocus.js),
+  [AI.md](../AI.md).
+- **Validation:** Focused missing, incomplete, valid-OI, and high-risk-event
+  tests passed; the complete frontend Jest suite passed. No OI calculation,
+  polling, or live-data behavior was changed.
+
+#### AUD-002 — OI/Straddle unavailable data can remain in loading placeholders
+
+- **Severity/status:** Low · fixed in source.
+- **Confidence:** 9/10, source-confirmed.
+- **Fix/evidence:** OI and Straddle now distinguish unavailable/error results
+  from active loading and empty session history.
+- **Validation:** Source review and the full automated suite; authenticated
+  live-feed behavior was not exercised in this pass.
+
+#### AUD-003 — Overflow tabs lose selected-tab and panel-label semantics
+
+- **Severity/status:** Medium · fixed in V23.01 source.
+- **Confidence:** 10/10 for rendered-component regression tests.
+- **Fix:** Visible tabs have stable IDs and panel controls; an active page in
+  More remains represented as the selected tab, and the More menu button is
+  outside the tablist. Dashboard panels label themselves against those tab
+  IDs. The phone navigation now exposes its active page and panel control.
+- **References:** [OverflowTabBar.jsx](../../frontend/src/components/OverflowTabBar.jsx),
+  [Dashboard.jsx](../../frontend/src/pages/Dashboard.jsx),
+  [MobileBottomNav.jsx](../../frontend/src/components/MobileBottomNav.jsx).
+- **Validation:** Focused DOM tests cover visible and overflow selection and
+  the tab-to-panel relationship. The walkthrough's maintenance mode prevented
+  a post-fix authenticated browser check.
+
+#### AUD-004 — Local developer warning intercepts mobile dock navigation
+
+- **Severity/status:** Medium · fixed in source.
+- **Confidence:** 10/10 for the responsive-class regression test.
+- **Fix:** The warning sits above the dock on narrow screens while retaining
+  its prior desktop placement.
+- **References:** [AuthGate.jsx](../../frontend/src/components/AuthGate.jsx),
+  [AuthGate.spec.js](../../frontend/src/components/AuthGate.spec.js).
+- **Validation:** Focused test and complete frontend Jest suite passed. No
+  post-fix authenticated browser interaction was performed.
+
+#### AUD-009 — Twelve Data cadence does not cap aggregate daily credits
+
+- **Severity/status:** High · open; requires an operator plan decision.
+- **Evidence/impact:** Per-minute pacing does not establish an aggregate daily
+  account-credit cap. The account-level dashboard reading in the earlier audit
+  cannot attribute usage to this app.
+- **Validation:** No paid provider request or quota-setting change was made.
+  Choose the account's daily allowance, reserve, and stop/notify behavior
+  before implementing a cap.
+
+#### AUD-010 — `/ready` may remain green after Mongo startup failure
+
+- **Severity/status:** Medium · open; deployment readiness contract unconfirmed.
+- **Evidence/impact:** Source review indicates `/ready` is process readiness,
+  while Mongo startup is separate. A platform relying on `/ready` alone may
+  not detect a failed database boot.
+- **Validation:** Not induced; no database failure or deployment-probe setting
+  was changed. Decide whether the hosting contract expects dependency
+  readiness before changing this behavior.
+
+### Follow-up validation and boundaries
+
+- `scripts/test-all.ps1`: **740 backend tests passed**; focused backend
+  coverage gate **25 passed, 100% line/branch coverage**; all standalone
+  frontend assertion scripts passed; **65 Jest suites / 296 tests passed**;
+  frontend lint and production build passed. `git diff --check` passed.
+- Repository-wide coverage remains partial: backend line coverage **49%** and
+  frontend line coverage **28.52%**. The focused 100% gate is not whole-app
+  coverage.
+- The V23.01 local backend `/api/version` endpoint returned HTTP 200. The
+  frontend was viewed at `localhost`; the alternate `127.0.0.1` origin remains
+  disallowed by the configured CORS origin.
+- No account credentials or private account data were inspected. No settings
+  save, paid-provider call, manual market poll, Fresh Pull, CAS action, broker
+  order, service restart, or maintenance override was performed.
+- The code-only graph refresh produced **7,433 nodes, 19,351 edges, and 293
+  communities**. Integrity diagnostics found no dangling/missing or collapsed
+  edges; **15 self-loops** remain. Graph extraction also reported partial
+  syntax extraction in the existing `PositionsPanel.jsx` and `metricGuides.js`,
+  and no symbols from 75 code files (the extractor identifies these as
+  possible data files or unsupported inputs). These are graph-index limitations,
+  not confirmed runtime defects.
+
+The public walkthrough, authenticated dashboard journeys, and market-session
+feed remain unverified in this follow-up. The quota policy, Mongo-aware
+readiness contract, and remaining repository-wide coverage require separate
+operator or scoped follow-up decisions.

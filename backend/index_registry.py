@@ -212,7 +212,7 @@ def inspect_underlying(rows: List[Dict[str, Any]], name: str) -> Dict[str, Any]:
             "name": key,
             "step": step,
             "segment": opt_seg or (urow or {}).get("segment") or "NFO-OPT",
-            "strikes_around_atm": int((urow or {}).get("strikes_around_atm") or 15),
+            "strikes_around_atm": max(25, int((urow or {}).get("strikes_around_atm") or 25)),
             "calendar": (urow or {}).get("calendar") or ("mcx" if quote_kind == "mcx_fut" else "nse"),
             "session_group": (urow or {}).get("session_group") or (
                 "mcx_non_agri" if quote_kind == "mcx_fut" else "nse"

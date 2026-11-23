@@ -44,6 +44,7 @@ export default function RightPanel({
   onClearAlerts,
   canClearAlerts = true,
   activeIndex,
+  enabledIndices = [],
   filteredCurrent,
   current,
   previous,
@@ -150,6 +151,7 @@ export default function RightPanel({
             <div className="flex-1 min-h-0">
               <DeskAiBar
                 activeIndex={activeIndex}
+                enabledIndices={enabledIndices}
                 visible={deskAiShow && (isAdmin || demoMode)}
                 askAi={deskAiAsk}
                 variant="panel"

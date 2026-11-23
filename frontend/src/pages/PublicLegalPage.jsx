@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 
 const LEGAL_PAGES = {
   terms: {
-    title: "Terms of use",
+    title: "Terms of Use & Disclaimers",
     intro: "These terms describe use of the StrikLenz website, dashboards, analytics, alerts, subscription plans, and broker-connected features.",
     sections: [
       {
@@ -61,7 +61,7 @@ const LEGAL_PAGES = {
           "The StrikLenz name, software, interface, and service materials are owned by or licensed to the operator. These terms do not transfer ownership to you. Third-party providers and linked services remain subject to their own terms and privacy notices.",
           "The operator's legal identity, address, governing-law selection, dispute forum, and dedicated support/grievance contact are not published in this draft. They must be supplied and reviewed by qualified counsel before these terms are relied on as a complete customer agreement.",
           "These terms do not exclude or limit any consumer or other liability that cannot lawfully be excluded or limited. Any remaining limitation, indemnity, governing-law, and dispute-resolution language must be settled by the operator and qualified counsel for the actual service and jurisdiction.",
-          "The operator may update these terms with notice or consent where required by applicable law. The applicable version and date should be retained for each paid subscription and material policy update; that version-history workflow is not currently presented in the app.",
+          "The operator may update these terms with notice or consent where required by applicable law. Published versions are dated and retained with each account's acceptance. Users who accepted an earlier version receive an in-app notice with a link to review the update.",
         ],
       },
     ],
@@ -77,6 +77,7 @@ const LEGAL_PAGES = {
           "For Pro broker Positions, the service stores the broker app API key, API secret, and daily access token encrypted; it also links the member to the first broker account ID used. Those credentials are not returned to the browser. The member can permanently remove the saved credential record from Account Settings, but the account's linked broker identity remains.",
           "Member journal data may include notes, tags, ratings, screenshots, daily P&L summaries, aggregate counts, and per-index P&L. Ordinary journal refreshes do not persist individual broker position legs or detailed trade cycles. Detailed cycles are stored only if an Admin explicitly enables that member's trade-cycle storage; disabling the setting stops future persistence but does not delete previously stored cycles.",
           "The service stores member alert preferences and limited member-scoped alert events. Alert-event records expire at the daily retention boundary; subscription, audit, journal, and billing records currently have no automatic expiry.",
+          "Feedback reports store the submitter's account email when available and may include a category, platform, description, an optional private experience rating, an editable contact email, and up to three image/PDF attachments. Reports are visible to the submitting account and authorized Admins; Admin status updates and replies are also retained with the report. Feedback and attachment records currently have no automatic expiry.",
           "Razorpay webhook records are signature-verified and store only allowlisted event and subscription identifiers, timestamps, and payment IDs, amounts, refund totals, and currency when supplied. The application does not retain raw webhook payloads, payer details, or payment-method details in those billing-event records. Razorpay separately handles payment credentials under its own practices.",
           "For new accounts, optional signup attribution may store bounded UTM labels and a referrer hostname. Full referrer paths and query strings are not stored. For access security and troubleshooting, the service may process IP address, browser user-agent, request timestamps, and error metadata.",
           "The app uses browser session/local storage for sign-in tokens and interface state and authenticates API requests with headers; it does not use authentication cookies. Clearing browser storage does not delete server-side account or journal records.",
@@ -86,6 +87,7 @@ const LEGAL_PAGES = {
         title: "Purposes and recipients",
         paragraphs: [
           "Data is used to authenticate users, apply plan access, show account-owned Positions and journal features, configure preferences, process subscriptions, reconcile verified billing events, prevent abuse, secure the service, and troubleshoot errors.",
+          "Feedback content and attachments are used to investigate reported issues and review suggestions. They are not shared with other members or guests; the submitting account can see its own report and any Admin reply.",
           "Depending on the feature, data may be processed by Google (sign-in), Razorpay (checkout and subscription payments), Zerodha/Kite (broker authentication and account data), and the service's hosting, database, network, and market/news-data providers. Their own privacy terms apply; the operator should publish the actual legal provider list and data-location information before commercial launch.",
           "The service operator and authorized Admins may access account and operational records for administration, security, billing, and support. Account-specific member records are not intentionally made public. Shared publisher market data and public landing-page content are distinct from private member Positions, credentials, and journal records.",
           "The application does not sell member journal entries or broker credentials. Information may also be disclosed where required by law or to protect the service and its users; the operator should have counsel define the exact notice and process.",
@@ -203,10 +205,41 @@ const PAGE_LINKS = [
   ["risk", "Market risk"],
 ];
 
+export function getDefaultTermsText() {
+  const terms = LEGAL_PAGES.terms;
+  return [
+    terms.intro,
+    ...terms.sections.flatMap((section) => [
+      `## ${section.title}`,
+      ...section.paragraphs,
+    ]),
+  ].join("\n\n");
+}
+
+const TERMS_SECTION_TITLES = new Set(LEGAL_PAGES.terms.sections.map(({ title }) => title));
+
+function renderTermsContent(content) {
+  // Recognize headings without interpreting arbitrary HTML from the Admin-edited text.
+  return String(content || "")
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block, index) => {
+      const markdownHeading = block.match(/^#{1,3}\s+(.+)$/);
+      const title = markdownHeading?.[1]?.trim() || block;
+      if (title.toLowerCase() === LEGAL_PAGES.terms.title.toLowerCase()) return null;
+      if (markdownHeading || TERMS_SECTION_TITLES.has(title)) {
+        return <h2 key={`heading-${index}`} className="text-lg font-semibold text-slate-900">{title}</h2>;
+      }
+      return <p key={`paragraph-${index}`} className="text-sm leading-6 text-slate-700">{block}</p>;
+    });
+}
+
 export default function PublicLegalPage() {
   const { document } = useParams();
   const page = LEGAL_PAGES[document];
   const [isAdmin, setIsAdmin] = useState(false);
+  const [termsData, setTermsData] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -222,6 +255,57 @@ export default function PublicLegalPage() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (document !== "terms") {
+      setTermsData(null);
+      return () => { cancelled = true; };
+    }
+    api.get("/legal/terms")
+      .then(({ data }) => {
+        if (!cancelled) setTermsData(data);
+      })
+      .catch((error) => {
+        console.warn("Could not load the current Terms revision; showing the published fallback.", error);
+        if (!cancelled) setTermsData(null);
+      });
+    return () => { cancelled = true; };
+  }, [document]);
+
+  useEffect(() => {
+    if (!page) return undefined;
+    const doc = window.document;
+    const previousTitle = doc.title;
+    const canonicalUrl = `https://striklenz.com/legal/${document}`;
+    const updates = [
+      [doc.querySelector('meta[name="description"]'), "content", page.intro],
+      [doc.querySelector('meta[property="og:title"]'), "content", `${page.title} | StrikLenz`],
+      [doc.querySelector('meta[property="og:description"]'), "content", page.intro],
+      [doc.querySelector('meta[property="og:url"]'), "content", canonicalUrl],
+      [doc.querySelector('meta[name="twitter:title"]'), "content", `${page.title} | StrikLenz`],
+      [doc.querySelector('meta[name="twitter:description"]'), "content", page.intro],
+      [doc.querySelector('link[rel="canonical"]'), "href", canonicalUrl],
+    ].filter(([element]) => element);
+    const previousAttributes = updates.map(([element, attribute]) => [
+      element,
+      attribute,
+      element.getAttribute(attribute),
+    ]);
+
+    doc.title = `${page.title} | StrikLenz`;
+    for (const [element, attribute, value] of updates) {
+      element.setAttribute(attribute, value);
+    }
+
+    return () => {
+      doc.title = previousTitle;
+      for (const [element, attribute, value] of previousAttributes) {
+        if (value === null) element.removeAttribute(attribute);
+        else element.setAttribute(attribute, value);
+      }
+    };
+  }, [document, page]);
 
   if (!page) {
     return (
@@ -263,7 +347,12 @@ export default function PublicLegalPage() {
         </nav>
 
         <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-9">
-          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Trust & legal · Version V22.03 · Updated 23 November 2026</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+            Trust &amp; legal
+            {document === "terms" && termsData?.revision
+              ? ` · Terms revision ${termsData.revision}`
+              : ""}
+          </p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight">{page.title}</h1>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{page.intro}</p>
           {isAdmin && (
@@ -276,7 +365,9 @@ export default function PublicLegalPage() {
             </aside>
           )}
           <div className="mt-7 space-y-7">
-            {page.sections.map((section) => (
+            {document === "terms" && termsData?.content ? (
+              renderTermsContent(termsData.content)
+            ) : page.sections.map((section) => (
               <section key={section.title}>
                 <h2 className="text-lg font-semibold">{section.title}</h2>
                 <div className="mt-2 space-y-3 text-sm leading-6 text-slate-700">
