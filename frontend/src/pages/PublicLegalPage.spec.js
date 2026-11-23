@@ -40,7 +40,7 @@ describe("public trust and legal pages", () => {
     act(() => root.render(<PublicLegalPage />));
 
     expect(container.querySelector("h1").textContent).toBe("Privacy notice");
-    expect(container.textContent).toContain("Version V21.04");
+    expect(container.textContent).toContain("Version V22.03");
     expect(container.textContent).toContain("broker app API key, API secret, and daily access token encrypted");
     expect(container.textContent).toContain("no member self-service account deletion, journal deletion, or data export control");
     expect(container.textContent).not.toContain("Publication readiness: operator details and legal review are still required.");

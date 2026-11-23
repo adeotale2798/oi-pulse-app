@@ -47,6 +47,7 @@ describe("AuthGate disabled-plan access", () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     originalPath = window.location.pathname;
     window.history.replaceState({}, "", "/dashboard");
+    window.localStorage.setItem("oi_entry_terms_acceptance", "2026-11-23");
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);

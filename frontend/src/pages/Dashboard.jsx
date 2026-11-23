@@ -7,6 +7,7 @@ import AlertsPanel from "@/components/AlertsPanel";
 import SuggestionBox from "@/components/SuggestionBox";
 import GuestBanner from "@/components/GuestBanner";
 import DeskStatusRail from "@/components/DeskStatusRail";
+import DeskQuickStart from "@/components/DeskQuickStart";
 import KiteMaintenanceBanner from "@/components/KiteMaintenanceBanner";
 import StrikeTable from "@/components/StrikeTable";
 import SentimentBar from "@/components/SentimentBar";
@@ -91,6 +92,11 @@ import { playForAlert, unlockSounds } from "@/lib/sounds";
 import { flushHiddenAlerts, surfaceAlert } from "@/lib/alertSurface";
 import { applyUploadedHolidays, isTradingDayIST, nextTradingDayIST, specialSessionOpenMinute, todayIST } from "@/lib/holidays";
 import { hugeShiftToastCopy, oiBoardAlertCopy, oiPctCopy, oiPressureCopy } from "@/lib/oiAlertCopy";
+import {
+  getDeskQuickStartAudience,
+  initialRightPanelOpen,
+  RIGHT_PANEL_WIDE_VIEWPORT_QUERY,
+} from "@/lib/dashboardLayout";
 
 import { DESK_IDS, INDEX_STEP, normalizeEnabledIndices, isMcxMajorId } from "@/lib/universe";
 import { pickIndexLtp, indexDayMove, shouldReplaceSpotQuote } from "@/lib/indexQuotes";
@@ -328,6 +334,7 @@ export default function Dashboard({ demoMode = false }) {
       && memberPreferences.overnight_position_risk_enabled !== false);
   const canReadPersonalPositions = !!authState.is_admin
     || (authState.is_member && memberFeatures.includes("positions"));
+  const quickStartRole = getDeskQuickStartAudience(authState, demoMode);
 
   useEffect(() => {
     setHiddenDashboardPages(authState.is_member
@@ -485,11 +492,18 @@ export default function Dashboard({ demoMode = false }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeAdminDialog, authState.is_admin, openAdminDialog]);
   const [rightPanelOpen, setRightPanelOpen] = useState(() => {
+    let savedValue = null;
     try {
-      const stored = localStorage.getItem("rightPanelOpen");
-      if (stored === "1" || stored === "0") return stored === "1";
-    } catch { /* noop */ }
-    try { return !window.matchMedia("(max-width: 767px)").matches; } catch { return true; }
+      savedValue = localStorage.getItem("rightPanelOpen");
+    } catch { /* Keep the responsive default when browser storage is unavailable. */ }
+    try {
+      return initialRightPanelOpen(
+        savedValue,
+        window.matchMedia(RIGHT_PANEL_WIDE_VIEWPORT_QUERY).matches,
+      );
+    } catch {
+      return initialRightPanelOpen(savedValue, true);
+    }
   });
   const [infoTilesOpen, setInfoTilesOpen] = useState(() => {
     try {
@@ -751,9 +765,7 @@ export default function Dashboard({ demoMode = false }) {
     else setDeskAiMobileOpen(false);
   }, [isMobile]);
 
-  // On phones, never keep the side panel open by default — it was leaving a narrow
-  // Alerts/Suggestion strip and a blank chart area.
-  // On desktop, respect the saved preference.
+  // The side panel stays opt-in on medium-width desks; saved user choices still win.
   const showRightPanel = isMobile
     ? false
     : rightPanelOpen;
@@ -3073,6 +3085,18 @@ export default function Dashboard({ demoMode = false }) {
                     setChromeSlim(e.currentTarget.scrollTop > 64);
                   }}
                 >
+                {activeTab === HOME_PAGE && quickStartRole && (
+                  <DeskQuickStart
+                    key={quickStartRole}
+                    audience={quickStartRole}
+                    canOpenPositions={quickStartRole !== "admin" && tabOn("positions")}
+                    onOpenAdminConfig={quickStartRole === "admin" ? () => openAdminDialog("admin-configs") : undefined}
+                    onOpenCredentials={quickStartRole === "admin" ? () => setCredsOpen(true) : undefined}
+                    onOpenPositions={quickStartRole !== "admin" && tabOn("positions")
+                      ? () => setActiveTab("positions")
+                      : undefined}
+                  />
+                )}
                 {/* Directional summaries are Admin-only; shared OI measurements remain available to members. */}
                 {authState.is_admin && (dayBiasSummary || changeSummary) && (
                   <div className={`sticky top-0 z-30 ${!showRightPanel ? "max-w-[min(72rem,100%)] mx-auto w-full" : ""}`}>

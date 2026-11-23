@@ -1,5 +1,22 @@
 # Changelog
 
+## V22.04 — 2026-11-23
+
+Add a role-aware, dismissible getting-started guide to the live desk. It explains
+the shared publisher OI feed versus caller-owned broker books, offers only
+role-authorized setup actions, and persists dismissal separately by role. On
+medium-width desktop viewports, the secondary panel now starts closed unless
+the user has an explicit saved preference, keeping the primary desk usable.
+
+## V22.03 — 2026-11-23
+
+Add a mandatory Welcome to StrikLenz Terms & Disclaimer gate after member,
+Google, or guest authentication and before the desk renders. The modal restates
+the informational-data and trading-risk boundaries, requires an explicit
+checkbox, provides a full Terms link, and permits only an authenticated
+sign-out on decline. Acceptance is revision-stamped in browser storage, while
+the existing legal pages now show their current V22.03 publication date.
+
 ## V22.02 — 2026-11-09
 
 Keep the existing left-side StrikLenz market visual and restyle the right-side

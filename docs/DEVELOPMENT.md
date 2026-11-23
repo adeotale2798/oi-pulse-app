@@ -15,6 +15,14 @@ screens, long-press the tab. Choose **Hide** to remove it from the current
 dashboard layout. The trailing **+** menu restores hidden pages. Keep this
 interaction available in both desktop and mobile tab bars.
 
+The authenticated live dashboard shows a dismissible, role-aware getting-started
+guide on its main page. Its browser-local dismissal is scoped by role, and its
+actions must respect Admin-only configuration and member/guest Positions
+entitlements. Do not mount the guide in the anonymous `/sitewalkthrough`; its
+fixtures and public-demo notice are a separate experience. The resizable
+secondary panel is opt-in by default below 1280px, but an explicit saved choice
+must remain respected.
+
 ### Public product walkthrough
 
 The `/sitewalkthrough` route is an anonymous preview of the actual Dashboard,

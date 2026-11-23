@@ -263,7 +263,7 @@ export default function PublicLegalPage() {
         </nav>
 
         <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-9">
-          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Trust & legal · Version V21.04 · Updated 30 October 2026</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Trust & legal · Version V22.03 · Updated 23 November 2026</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight">{page.title}</h1>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">{page.intro}</p>
           {isAdmin && (

@@ -574,6 +574,55 @@
   outline-offset: 3px;
 }
 
+.slz-entry-terms-modal {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #0f172a;
+  box-shadow: 0 24px 80px rgba(15, 23, 42, .28);
+}
+
+.slz-entry-terms-modal a {
+  color: #047857;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.slz-entry-terms-list {
+  list-style: none;
+  counter-reset: terms;
+  margin-bottom: 0;
+  padding: 0;
+}
+
+.slz-entry-terms-list li {
+  position: relative;
+  padding-left: 2.1rem;
+}
+
+.slz-entry-terms-list li > span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  width: 1.55rem;
+  height: 1.55rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: .75rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.slz-entry-terms-accept {
+  border: 1px solid #2563eb;
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  box-shadow: 0 10px 24px rgba(37, 99, 235, .18);
+}
+
 @media (max-width: 700px) {
   .slz-auth-page {
     display: block;

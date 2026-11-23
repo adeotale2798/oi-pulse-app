@@ -19,6 +19,14 @@ flowchart LR
 ## Frontend
 
 - Entry: `frontend/src/pages/Dashboard.jsx` (active index, OI cache, tabs).
+- The live Dashboard may show a compact, role-aware getting-started panel on its
+  main page. Its dismiss preference is browser-local and role-scoped; the
+  anonymous fictional walkthrough never renders it. Admin setup actions remain
+  Admin-only, while broker-position navigation is offered only when the caller
+  is entitled to that page.
+- The secondary desktop panel starts closed by default below 1280px, where the
+  main desk and side panel otherwise compete for horizontal space. An explicit
+  saved preference still wins, and users can reopen or resize the panel.
 - The product version remains visible to all users. Opening the About/version
   details requires a server-confirmed Admin session; Free, Premium, and Pro
   members and guests do not see release notes.
@@ -58,6 +66,7 @@ flowchart LR
 - HTTP: `frontend/src/lib/api.js` (axios, admin/guest headers).
 - Membership screens: `AccountSettings.jsx` owns member preferences and billing, `MemberJournal.jsx` writes caller-scoped Pro journal rows, `AdminSubscriptions.jsx` is the admin member-control surface, and `AdminMembershipAnalytics.jsx` is the separate Admin growth/revenue overview. Admin plan configuration is separate from Public guest access.
 - Public trust pages route through `PublicLegalPage.jsx` at `/legal/terms`, `/legal/privacy`, `/legal/subscriptions`, and `/legal/risk`, and are linked from landing and sign-in footers. The pages describe current data/billing behavior, carry a visible publication-readiness notice, and explicitly do not claim to be complete legal advice or regulatory approval. Membership Analytics uses stacked mobile cards for wide reconciliation, cohort, and member tables so phones do not require sideways scrolling for those records.
+- Admin, member, and guest desk entry pass through `EntryTermsGate.jsx` before children render. The gate requires explicit checkbox acceptance for a dated terms revision, links to `/legal/terms`, blocks Escape and outside dismissal, and signs out on Decline. Browser storage acceptance is revision-stamped, so clearing storage or publishing a new revision requires acceptance again.
 - The public product walkthrough includes a silent, original 24-second motion film and a text transcript. The film uses illustrative visuals only, follows the Basic / Premium / Pro feed and privacy boundaries, and does not read live quotes or member data.
 - Razorpay cancellation is immediate: cancellation, payment failure, and terminal/non-active provider lifecycle events remove paid entitlement and set the member plan to Basic. Admin subscription health derives current accessible plan counts from member records and all-time billing totals from deduplicated `billing_events`.
 - `/admin/membership-analytics` is Admin-only. It uses untruncated member records for signup cohorts and current plan totals, date-bounded checkout/billing records for period activity, stored subscriptions for current plan/MRR estimates and the earliest observed successful charge timestamp, and signature-verified deduplicated provider events for collected/refunded amounts. Pre-period refund balances are loaded only for payments refunded in the selected range because provider refund amounts are cumulative. The monthly worksheet can be exported as CSV for manual comparison with provider settlements; it excludes fees, taxes, disputes, and payout timing. “Not active now” is observed cohort attrition, not a period churn rate, and the dashboard does not infer renewals from events that cannot distinguish them. Admin sees response duration and document counts; elevated duration or volume is logged. MRR is an estimate based on current regular configured prices; older events may not have amounts or first-paid timestamps. Optional UTM labels and referrer host are sanitized at member signup and written only when a member is first created.
