@@ -428,7 +428,7 @@ export default function AdminSettings() {
           <div className="divide-y divide-slate-100">
             {[
               ["experience_enabled", "Enable Basic / Premium / Pro experience", "When off, registered-member routes stay unavailable."],
-              ["signup_enabled", "Allow registered member sign-up", "New Google-verified accounts can start on the Basic plan."],
+              ["signup_enabled", "Allow registered member sign-up", "New email/password or Google accounts can start on the Basic plan."],
               ["paid_subscriptions_enabled", "Enable paid subscriptions", "Requires Razorpay credentials, webhook verification, plan IDs, and paid plan prices."],
             ].map(([key, label, hint]) => (
               <div key={key} className="flex items-center justify-between gap-5 py-3">

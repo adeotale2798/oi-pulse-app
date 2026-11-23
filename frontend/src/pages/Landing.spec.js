@@ -62,7 +62,7 @@ jest.mock("@/components/ui/dialog", () => {
 
 const { useReducedMotion } = require("framer-motion");
 
-function siteConfig(planMoreInfoEnabled = true, offerPrice = null) {
+function siteConfig(planMoreInfoEnabled = true, offerPrice = null, googleLoginEnabled = true) {
   const premium = { monthly: 999, quarterly: 2499, yearly: 7999 };
   if (offerPrice !== null) premium.offer_prices = { monthly: offerPrice };
   return {
@@ -82,7 +82,7 @@ function siteConfig(planMoreInfoEnabled = true, offerPrice = null) {
           pro: { enabled: true, features: ["positions", "trade_journal", "desk_ai"] },
         },
       },
-      features: { google_login_enabled: true },
+      features: { google_login_enabled: googleLoginEnabled },
       landing_page: { plan_more_info_enabled: planMoreInfoEnabled },
     },
   };
@@ -111,9 +111,9 @@ describe("public landing page plan details", () => {
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
 
-  async function renderLanding(enabled, offerPrice = null, walkthroughEnabled = true) {
+  async function renderLanding(enabled, offerPrice = null, walkthroughEnabled = true, googleLoginEnabled = true) {
     api.get.mockImplementation((path) => {
-      if (path === "/public/site-config") return Promise.resolve(siteConfig(enabled, offerPrice));
+      if (path === "/public/site-config") return Promise.resolve(siteConfig(enabled, offerPrice, googleLoginEnabled));
       if (path.startsWith("/public/landing-plan-screenshots/")) {
         return Promise.resolve({ data: { screenshots: [] } });
       }
@@ -174,6 +174,27 @@ describe("public landing page plan details", () => {
     expect(container.textContent).toContain("Basic");
     expect(container.textContent).not.toContain("Explore demo");
     expect(container.textContent).not.toContain("Explore interactive demo");
+  });
+
+  it("keeps the free signup CTA available when Google is disabled", async () => {
+    await renderLanding(true, null, true, false);
+
+    expect(container.querySelector('a[href="/signup"]')).not.toBeNull();
+    expect(container.textContent).toContain("Start free");
+  });
+
+  it("shows clear sign-in and create-account links in the home navigation", async () => {
+    await renderLanding(true);
+
+    const signInLink = container.querySelector("header a[href='/login']");
+    const createAccountLink = container.querySelector("header a[href='/signup']");
+    expect(signInLink.textContent).toBe("Login");
+    expect(createAccountLink.textContent).toContain("Create account");
+
+    await act(async () => container.querySelector("header button[aria-label='Menu']").click());
+    const mobileMenu = container.querySelector("header .md\\:hidden > div");
+    expect(mobileMenu.querySelector("a[href='/login']").textContent).toBe("Login");
+    expect(mobileMenu.querySelector("a[href='/signup']").textContent).toBe("Create account");
   });
 
   it("explains plan differences with a silent, illustrative motion film and transcript", async () => {

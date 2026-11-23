@@ -87,7 +87,7 @@ function Nav({ walkthroughEnabled, sectionVisibility, copy }) {
         <div className="hidden items-center gap-3 md:flex">
           {walkthroughEnabled && <Link to="/sitewalkthrough" className="text-sm font-semibold text-emerald-700 hover:text-emerald-800">{copy.nav_demo}</Link>}
           <Link to="/login" className="text-sm font-semibold text-slate-700 hover:text-slate-900">{copy.nav_login}</Link>
-          <Link to="/login" className="slz-btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition">
+          <Link to="/signup" className="slz-btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition">
             {copy.nav_start} <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
@@ -102,7 +102,8 @@ function Nav({ walkthroughEnabled, sectionVisibility, copy }) {
               <a key={l.id} href={l.href} onClick={() => setOpen(false)} aria-current={activeSection === l.href.slice(1) ? "location" : undefined} className="slz-nav-link text-sm font-medium text-slate-700">{copy[`nav_${l.id}`] || l.label}</a>
             ))}
             {walkthroughEnabled && <Link to="/sitewalkthrough" onClick={() => setOpen(false)} className="text-sm font-semibold text-emerald-700">{copy.nav_demo}</Link>}
-            <Link to="/login" className="slz-btn-primary mt-2 rounded-full px-4 py-2.5 text-center text-sm font-semibold">{copy.nav_start}</Link>
+            <Link to="/login" onClick={() => setOpen(false)} className="text-sm font-semibold text-slate-700">{copy.nav_login}</Link>
+            <Link to="/signup" className="slz-btn-primary mt-2 rounded-full px-4 py-2.5 text-center text-sm font-semibold">{copy.nav_start}</Link>
           </div>
         </div>
       )}
@@ -210,7 +211,7 @@ function Hero({ snap, walkthroughEnabled, pricingVisible, copy }) {
             {copy.hero_description}
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
-            <Link to="/login" className="slz-btn-primary inline-flex items-center gap-2 rounded-full px-6 py-3 text-base font-semibold transition">
+            <Link to="/signup" className="slz-btn-primary inline-flex items-center gap-2 rounded-full px-6 py-3 text-base font-semibold transition">
               {copy.hero_start} <ArrowRight className="h-5 w-5" />
             </Link>
             {walkthroughEnabled && (
@@ -518,7 +519,7 @@ const DEFAULT_PLAN_FEATURES = {
   pro: ["oi_change", "open_interest", "strike_table", "buildup", "straddle", "index_risk", "events", "activity", "alerts", "market_intel", "global_markets", "oi_shift_alerts", "oi_change_alerts", "event_alerts", "overnight_position_risk", "positions", "trade_journal", "desk_ai"],
 };
 
-function Pricing({ pricing, membership, googleLoginEnabled, moreInfoEnabled, copy }) {
+function Pricing({ pricing, membership, moreInfoEnabled, copy }) {
   const [cycle, setCycle] = useState("monthly");
   const [detailPlanId, setDetailPlanId] = useState(null);
   const [planScreenshots, setPlanScreenshots] = useState([]);
@@ -528,8 +529,7 @@ function Pricing({ pricing, membership, googleLoginEnabled, moreInfoEnabled, cop
   const planConfig = membership?.plans || {};
   const cur = p.currency || "INR";
   const per = cycle === "monthly" ? "/mo" : cycle === "quarterly" ? "/qtr" : "/yr";
-  const googleReady = googleLoginEnabled === true;
-  const signupReady = membership?.experience_enabled === true && membership?.signup_enabled === true && googleReady;
+  const signupReady = membership?.experience_enabled === true && membership?.signup_enabled === true;
   const paidReady = signupReady && membership?.paid_subscriptions_enabled === true;
   const cadence = cycle;
   const normalFeatureKeys = planConfig.normal?.features || DEFAULT_PLAN_FEATURES.normal;
@@ -661,7 +661,7 @@ function Pricing({ pricing, membership, googleLoginEnabled, moreInfoEnabled, cop
                   )}
                 </ul>
                 <Link
-                  to={canStart ? (id === "normal" ? "/login" : `/login?plan=${id}&cadence=${cadence}`) : "#pricing"}
+                  to={canStart ? (id === "normal" ? "/signup" : `/signup?plan=${id}&cadence=${cadence}`) : "#pricing"}
                   aria-disabled={!canStart}
                   onClick={(event) => { if (!canStart) event.preventDefault(); }}
                   className={`mt-6 block rounded-full px-5 py-3 text-center text-sm font-semibold ${canStart ? "slz-btn-primary" : "cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400"}`}
@@ -779,7 +779,7 @@ function CTA({ copy }) {
         <div className="pointer-events-none absolute inset-0 slz-grid-dots opacity-20" />
         <h2 className="relative mx-auto w-fit max-w-full pb-2 text-3xl font-black tracking-tight after:absolute after:bottom-0 after:left-1/2 after:h-[3px] after:w-12 after:-translate-x-1/2 after:rounded-full after:bg-emerald-200 sm:text-4xl">{copy.cta_title}</h2>
         <p className="relative mx-auto mt-3 max-w-xl text-emerald-50">{copy.cta_description}</p>
-        <Link to="/login" className="relative mt-7 inline-flex items-center gap-2 rounded-full bg-white px-7 py-3.5 text-base font-bold text-slate-900 transition hover:-translate-y-0.5">
+        <Link to="/signup" className="relative mt-7 inline-flex items-center gap-2 rounded-full bg-white px-7 py-3.5 text-base font-bold text-slate-900 transition hover:-translate-y-0.5">
           {copy.cta_button} <ArrowRight className="h-5 w-5" />
         </Link>
       </motion.div>
@@ -878,7 +878,7 @@ export default function Landing({ walkthroughEnabled = true }) {
         {sections.broker_connect && (landingPage.broker_ids || []).length > 0 && (
           <Brokers brokers={brokers} visibleBrokerIds={landingPage.broker_ids} copy={copy} />
         )}
-        {sections.pricing && <Pricing pricing={pricing} membership={cfg?.membership} googleLoginEnabled={cfg?.features?.google_login_enabled} moreInfoEnabled={landingPage.plan_more_info_enabled !== false} copy={copy} />}
+        {sections.pricing && <Pricing pricing={pricing} membership={cfg?.membership} moreInfoEnabled={landingPage.plan_more_info_enabled !== false} copy={copy} />}
         {sections.faq && <FAQ copy={copy} />}
         {sections.bottom_cta && <CTA copy={copy} />}
       </main>

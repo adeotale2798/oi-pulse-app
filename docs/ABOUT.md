@@ -14,7 +14,7 @@ Stack: **React (CRA/craco) + FastAPI + Motor/MongoDB + Kite Connect**.
 | **Admin** | `POST /api/auth/login` with username/password (`ADMIN_USERNAME` / `ADMIN_PASSWORD` in `backend/.env`) | `X-Admin-Token` (session TTL; optionally expires at market close) |
 | **Remember me** | `POST /api/auth/remember-login` with 24h IP-bound device token | Issues a fresh admin session |
 | **Guest** | Guest sign-in must be enabled in Admin Settings and Public access must be ON; full name required. If **Require approval** is ON (default), Access Control must approve every new access request. A lost/expired token requires a fresh request; an IP address or display name never restores access. If approval is OFF, a guest session is minted immediately | `X-Guest-Token` |
-| **Member** | Google OAuth; Basic, Premium, or Pro entitlement. Basic keeps the internal plan ID `normal` for compatibility. The browser persists the session token, its 30-day expiry refreshes while active, and repeat sign-in with the same Google identity restores the same member record. Member access does not depend on the guest Public switch | `X-Member-Token` (legacy browser clients send the same token as `X-Guest-Token`) |
+| **Member** | Google OAuth or email/password account; new Basic, Premium, or Pro member signup follows the Admin membership signup switch. Basic keeps the internal plan ID `normal` for compatibility. Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes; both methods issue the same 30-day member session, which refreshes while active. Google identities and unverified email/password identities are not silently merged. Member access does not depend on the guest Public switch | `X-Member-Token` (legacy browser clients send the same token as `X-Guest-Token`) |
 | **Blocked IP** | Admin can block/unblock IPs; blocked clients cannot enter as guest | — |
 
 Auth state: `GET /api/auth/state` (public flag, guest sign-in and Google availability, admin/guest/member flags, member plan/features and plan availability, signup/provider availability, pending request count, and public walkthrough availability).
@@ -45,7 +45,7 @@ attribution, estimated MRR, and verified actual collections/refunds. The
 dashboard defaults to the last seven India-market calendar days and supports
 7/30/90-day or custom ranges. Historical amounts and attribution are
 incomplete; they are not inferred from browser or checkout data.
-Google members manage their own alert/display preferences at
+Members manage their own alert/display preferences at
 `/account`; Pro members also have a private journal at `/account/journal`.
 Alert sound controls are hidden for members unless their plan entitlement is
 enabled in Admin Settings. The private journal calendar is scoped to the
@@ -114,13 +114,15 @@ examples, never a member's private alert history.
 | POST | `/admin/upload/events/refresh` | Admin-only: fetch, validate, and replace the NSE event calendar from its three-month CSV export |
 | GET | `/auth/google/login-url` | Google OAuth URL; browser validates one-time state before exchange |
 | POST | `/auth/google/exchange` | Verified Google identity → durable member session |
+| POST | `/auth/signup` | Admin-enabled member signup with first name, last name, email, password, and required Terms acceptance; creates a Basic member session |
+| POST | `/auth/password-login` | Existing member email/password authentication; generic invalid-credential response and auth rate limit |
 | POST | `/auth/local-test-login` | Local development only; configured test members, loopback requests only |
 | GET | `/kite/user/status` | Caller-owned broker status; Pro status includes a masked API-key hint, credential-save time, and the member's locked Zerodha identity |
 | PUT | `/kite/user/credentials` | Pro-only encrypted per-member broker app API key/secret; changing them invalidates the daily session but does not change the first-linked Kite user ID |
 | GET/DELETE | `/membership/broker-credentials` | Signed-in member checks or permanently removes their saved app credentials, including after paid access lapses |
 | GET | `/kite/user/login-url` | Authenticated broker login URL and exact registered redirect URI for today's request token |
 | GET | `/kite/user/callback` | Broker app callback bridge to the SPA token exchange |
-| POST | `/kite/user/session` | Exchanges the one-time daily request token using the member's own app credentials (guest flow retains publisher app); the first successful Pro connection binds the Google account to that Kite user ID and later mismatches are rejected |
+| POST | `/kite/user/session` | Exchanges the one-time daily request token using the member's own app credentials (guest flow retains publisher app); the first successful Pro connection binds the member account to that Kite user ID and later mismatches are rejected |
 | POST | `/kite/user/disconnect` | Clears only the caller's daily session token; Pro app credentials remain encrypted and saved |
 | GET | `/membership/me` | Caller’s own profile, effective plan, payment status, billing cadence/end date, preferences, pending checkout link, and up to 25 redacted subscription-history events scoped to that member |
 | GET/PUT | `/membership/preferences` | Caller-owned alert, Pro display, and hidden-dashboard-page preferences |
@@ -140,6 +142,10 @@ examples, never a member's private alert history.
 | GET | `/admin/members/{id}/audit` | Admin-only redacted audit history for a member |
 | GET/PATCH | `/admin/members*` | Admin-only subscriber management; `GET /admin/members?member_id=...` loads one targeted member; overrides/suspensions do not delete member-owned data |
 
+Email/password accounts are usable immediately after signup; an outbound email
+provider is not configured, so email verification and password-reset email are
+not currently available. A Google identity is not automatically attached to an
+email/password account with the same address; use the method originally chosen.
 The account page displays a redacted, caller-only subscription history, pending checkout, immediate cancellation, payment
 failure, refund, and access-end states and lets members begin a replacement
 checkout once overlapping paid access has ended. Renewal and payment-failure
@@ -150,7 +156,7 @@ checkout when Razorpay returns its checkout URL.
 
 Publisher credentials remain the source for shared OI and market pages. A Pro
 member's encrypted app key, secret, and daily access token are stored against
-the stable Google member identity and used only for that member's Positions
+the stable member account identity and used only for that member's Positions
 book. The app key and secret remain saved when a daily session expires, is
 disconnected, or a plan lapses; a new request token is required for each trading
 day. Public guest access and membership rollout are independent controls. Subscriber MCX,

@@ -21,6 +21,10 @@ requests==2.34.2
 # Vault
 cryptography>=42.0.0
 
+# Testing
+pytest>=8.4.0,<9
+pytest-xdist>=3.8.0,<4
+
 # Market data
 kiteconnect==5.2.0
 # kiteconnect's KiteTicker (websocket) needs the Twisted/Autobahn stack:

@@ -171,6 +171,188 @@ def test_get_oi_change_offline_returns_data_status_and_anchor_prev(monkeypatch):
     assert "also_windows" in payload
 
 
+@pytest.mark.parametrize("minutes", [1, 3, 5, 10, 15, 30, 60])
+@pytest.mark.parametrize("strike_count", [1, 3, 5, 10, 25])
+def test_oi_change_end_to_end_dummy_windows_are_coherent(monkeypatch, minutes, strike_count):
+    ft = FakeTracker()
+    now = datetime.now(timezone.utc)
+    current_ts = now.isoformat()
+    step = 50
+    strikes = []
+    for idx in range(strike_count):
+        strike = 12300 + idx * step
+        strikes.append({
+            "strike": strike,
+            "ce_oi": 150000 + idx * 6000,
+            "pe_oi": 140000 - idx * 5000,
+            "ce_ltp": 100 + idx,
+            "pe_ltp": 90 - idx,
+        })
+
+    ft.last_snapshot["NIFTY"] = {
+        "index": "NIFTY",
+        "timestamp": current_ts,
+        "price": 12345.0,
+        "atm": 12300,
+        "strikes": strikes,
+    }
+
+    def snapshot_for_age(age_minutes, strike_rows=None):
+        rows = strike_rows if strike_rows is not None else strikes
+        return {
+            "index": "NIFTY",
+            "timestamp": (now - timedelta(minutes=age_minutes)).isoformat(),
+            "price": 12345.0,
+            "atm": 12300,
+            "strikes": [
+                {
+                    **row,
+                    "ce_oi": int(row["ce_oi"] - age_minutes * (2500 + 150 * idx)),
+                    "pe_oi": int(row["pe_oi"] + age_minutes * (2000 + 100 * idx)),
+                }
+                for idx, row in enumerate(rows)
+            ],
+        }
+
+    class DummyOiCollection:
+        async def find_one(self, query, sort=None, projection=None, **kwargs):
+            ts_q = (query or {}).get("timestamp") or {}
+            if isinstance(ts_q, dict) and "$gte" in ts_q and "$lte" in ts_q:
+                floor = datetime.fromisoformat(ts_q["$lte"]) if isinstance(ts_q["$lte"], str) else None
+                if floor is None:
+                    return None
+                age = max(1.0, (now - floor).total_seconds() / 60.0)
+                sample_age = min(90.0, max(1.0, age * 0.95))
+                return snapshot_for_age(sample_age, strikes)
+            if isinstance(ts_q, dict) and "$gt" in ts_q and "$lt" in ts_q:
+                return snapshot_for_age(min(90.0, max(1.0, minutes * 0.9)), strikes)
+            return None
+        async def update_one(self, *args, **kwargs):
+            return None
+
+    fake_db = type("DB", (), {"oi_snapshots": DummyOiCollection()})
+
+    monkeypatch.setattr(server, "tracker", ft)
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "is_market_open", lambda: True)
+
+    client = _desk_user_client()
+    response = client.get(
+        "/api/oi/NIFTY/change",
+        params={"minutes": minutes, "also": "1,3,5,10,15,30,60"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["current"]["timestamp"] == current_ts
+    assert payload["previous"]["timestamp"]
+    assert len(payload["current"]["strikes"]) == strike_count
+    assert len(payload["previous"]["strikes"]) == strike_count
+    assert payload["history_ready"] is True
+    assert "session" in payload["also_windows"]
+    for key in ("1", "3", "5", "10", "15", "30", "60"):
+        if key in payload["also_windows"]:
+            assert payload["also_windows"][key]["previous"]["timestamp"]
+            assert len(payload["also_windows"][key]["previous"]["strikes"]) == strike_count
+
+
+@pytest.mark.parametrize("minutes", [1, 3, 5, 10, 15, 30, 60])
+@pytest.mark.parametrize("direction", ["above_ce_buildup", "below_pe_buildup"])
+@pytest.mark.parametrize("strike_count", [1, 3, 5, 10, 25])
+def test_oi_change_dummy_above_below_strike_matrix(monkeypatch, minutes, direction, strike_count):
+    ft = FakeTracker()
+    now = datetime.now(timezone.utc)
+    current_ts = now.isoformat()
+    if strike_count == 1:
+        offsets = [0]
+    else:
+        offsets = list(range(-(strike_count // 2), strike_count - (strike_count // 2)))
+    current_rows = []
+    previous_rows = []
+    for idx, offset in enumerate(offsets):
+        strike = 12300 + offset * 50
+        if direction == "above_ce_buildup":
+            ce_current = 120000 + abs(offset) * 7000 + idx * 1500
+            pe_current = 90000 - abs(offset) * 5000 - idx * 1200
+            ce_prev = ce_current - minutes * 1800 - abs(offset) * 250
+            pe_prev = pe_current + minutes * 1600 + abs(offset) * 200
+        else:
+            ce_current = 120000 - abs(offset) * 5000 - idx * 1200
+            pe_current = 90000 + abs(offset) * 7000 + idx * 1500
+            ce_prev = ce_current + minutes * 1800 + abs(offset) * 250
+            pe_prev = pe_current - minutes * 1600 - abs(offset) * 200
+        current_rows.append({
+            "strike": strike,
+            "ce_oi": ce_current,
+            "pe_oi": pe_current,
+            "ce_ltp": 100 + idx,
+            "pe_ltp": 90 - idx,
+        })
+        previous_rows.append({
+            "strike": strike,
+            "ce_oi": ce_prev,
+            "pe_oi": pe_prev,
+            "ce_ltp": 100 + idx,
+            "pe_ltp": 90 - idx,
+        })
+
+    ft.last_snapshot["NIFTY"] = {
+        "index": "NIFTY",
+        "timestamp": current_ts,
+        "price": 12345.0,
+        "atm": 12300,
+        "strikes": current_rows,
+    }
+
+    class DummyOiCollection:
+        async def find_one(self, query, sort=None, projection=None, **kwargs):
+            ts_q = (query or {}).get("timestamp") or {}
+            if isinstance(ts_q, dict) and "$gte" in ts_q and "$lte" in ts_q:
+                return {
+                    "index": "NIFTY",
+                    "timestamp": (now - timedelta(minutes=minutes)).isoformat(),
+                    "price": 12345.0,
+                    "atm": 12300,
+                    "strikes": previous_rows,
+                }
+            if isinstance(ts_q, dict) and "$gt" in ts_q and "$lt" in ts_q:
+                return {
+                    "index": "NIFTY",
+                    "timestamp": (now - timedelta(minutes=max(1, minutes // 2))).isoformat(),
+                    "price": 12345.0,
+                    "atm": 12300,
+                    "strikes": previous_rows,
+                }
+            return None
+        async def update_one(self, *args, **kwargs):
+            return None
+
+    fake_db = type("DB", (), {"oi_snapshots": DummyOiCollection()})
+    monkeypatch.setattr(server, "tracker", ft)
+    monkeypatch.setattr(server, "db", fake_db)
+    monkeypatch.setattr(server, "is_market_open", lambda: True)
+
+    response = _desk_user_client().get(
+        "/api/oi/NIFTY/change",
+        params={"minutes": minutes, "also": "1,3,5,10,15,30,60"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["current"]["strikes"]
+    assert payload["previous"]["strikes"]
+    assert len(payload["current"]["strikes"]) == strike_count
+    assert len(payload["previous"]["strikes"]) == strike_count
+    for i, cur in enumerate(payload["current"]["strikes"]):
+        prev = payload["previous"]["strikes"][i]
+        if direction == "above_ce_buildup":
+            assert cur["ce_oi"] >= prev["ce_oi"]
+            assert cur["pe_oi"] <= prev["pe_oi"]
+        else:
+            assert cur["ce_oi"] <= prev["ce_oi"]
+            assert cur["pe_oi"] >= prev["pe_oi"]
+    assert "session" in payload["also_windows"]
+
+
 def test_public_feed_payloads_hide_provider_metadata():
     status = server._public_status_payload({
         "mode": "kite",

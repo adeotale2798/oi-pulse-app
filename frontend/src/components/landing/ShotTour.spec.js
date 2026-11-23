@@ -56,7 +56,9 @@ describe("ShotTour", () => {
     expect(oiChart.dataset.strikeCount).toBe("11");
     expect(oiChart.dataset.hasAtm).toBe("true");
     expect(oiChart.textContent).toContain("11 strikes");
-    expect(oiChart.querySelectorAll("circle")).toHaveLength(0);
+    const chartMarkers = Array.from(oiChart.querySelectorAll("circle"))
+      .filter((circle) => !circle.closest("svg.oi-pulse-logo"));
+    expect(chartMarkers).toHaveLength(0);
     expect(oiChart.textContent).toContain("Put OI");
     expect(oiChart.textContent).toContain("Call OI");
     expect(container.textContent).toContain("28 Sep");

@@ -11,7 +11,7 @@ export const LANDING_COPY_FIELDS = [
       ["nav_faq", "FAQ link", "FAQ"],
       ["nav_demo", "Demo link", "Explore demo"],
       ["nav_login", "Login link", "Login"],
-      ["nav_start", "Get started button", "Get Started"],
+      ["nav_start", "Create-account button", "Create account"],
     ],
   },
   {
@@ -130,6 +130,8 @@ export const LANDING_COPY_DEFAULTS = Object.fromEntries(
 );
 
 const LEGACY_COPY_DEFAULTS = {
+  nav_login: "Sign in",
+  nav_start: "Get Started",
   hero_eyebrow: "Live options intelligence · NIFTY · BANK NIFTY · SENSEX",
   card_desk_ai_description: "Evidence-aware summaries of shared market context, without personal-position analysis or trade instructions.",
   faq_1_answer: "Premium adds personal in-app OI change and OI shift alerts, alert preferences, Market Intel, and Global Markets. It uses the publisher's shared market feed and does not require a broker login.",

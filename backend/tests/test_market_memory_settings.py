@@ -3,6 +3,23 @@ from types import SimpleNamespace
 
 import server
 from oi_tracker import OITracker
+from starlette.requests import Request
+
+
+def make_request():
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    return Request({
+        "type": "http",
+        "method": "GET",
+        "path": "/api/config",
+        "headers": [],
+        "query_string": b"",
+        "server": ("testserver", 80),
+        "scheme": "http",
+        "client": ("127.0.0.1", 1234),
+    }, receive)
 
 
 class SettingsTracker:
@@ -18,7 +35,7 @@ def test_market_memory_setting_defaults_on_in_config(monkeypatch):
     monkeypatch.setattr(server, "_live_settings", lambda: {})
     monkeypatch.setattr(server, "tracker", None)
 
-    config = asyncio.run(server.get_config())
+    config = asyncio.run(server.get_config(make_request()))
 
     assert config["show_market_memory"] is True
 

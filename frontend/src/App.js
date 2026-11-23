@@ -130,6 +130,7 @@ function AppRoutes({ isAdminHost }) {
               <Route path="/legal/:document" element={<PublicLegalPage />} />
               <Route path="/" element={<PublicEntry />} />
               <Route path="/login" element={<Login />} />
+              <Route path="/signup" element={<Login />} />
               <Route path="/admin" element={<AdminLogin />} />
               <Route path="/admin/login" element={<AdminLogin />} />
               <Route path="/admin/settings" element={<AdminSettings />} />
