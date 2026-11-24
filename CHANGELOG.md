@@ -1,5 +1,158 @@
 # Changelog
 
+## V24.20 — 2026-11-24
+
+Make phone Events browsing list-first: hide the cramped calendar and selected
+day panel, and put the scrollable economic events / NSE holidays directory
+front and center. Keep the calendar experience on tablets and desktop.
+
+## V24.19 — 2026-11-24
+
+Improve phone and tablet access to Kill Switch / Auto RM controls and policy
+settings. Keep Admin tools viewport-bounded with readable touch targets and
+provide the execution-audit shortcut on tablets. Show complete audit evidence
+in stacked records through tablet widths, avoiding a wide table on those
+screens.
+
+## V24.18 — 2026-11-24
+
+Add an Admin-only, read-only daily execution audit that joins existing Kill
+Switch and Auto RM records with the current-day Kite orderbook and trade book.
+Show confirmed order status and fill quantities, and keep missing/ambiguous
+broker acknowledgements explicitly unconfirmed. The view adds no audit-specific
+database writes.
+
+## V24.17 — 2026-11-24
+
+Complete Admin API Configuration's outbound-provider inventory for runtime
+Google OAuth and Razorpay calls, Telegram notifications, Kite SDK routes, and
+the actual Desk AI chat-completion endpoint. Separate telemetry by HTTP method
+and redact Telegram bot tokens from recorded endpoint paths. Clarify that this
+view does not enumerate internal app routes or measure browser/WebSocket
+traffic.
+
+## V24.16 — 2026-11-24
+
+Require explicit Admin attestation of approved-account Kite operational
+verification before arming Live. Separate WebSocket connectivity from
+reconciliation health in account status. Add fault-injection coverage for
+failed cancellations, ambiguous Kill Switch acknowledgements, malformed
+snapshots, and overlapping Auto RM scale-ins. Prevent duplicate Kill Switch
+square-off submissions after an ambiguous acknowledgement and preserve the
+active Auto RM stop when a replaced order remains in the broker book.
+
+## V24.15 — 2026-11-24
+
+Add fake-broker end-to-end coverage for Kill Switch, Auto RM, connection
+recovery, monitor-only behavior, and live-gate enforcement. Mark failed account
+reconciliation as degraded instead of leaving broker status stuck at
+RECONCILING.
+
+## V24.14 — 2026-11-24
+
+Keep the Past events and holidays control visible below the scrolling upcoming
+list. When expanded, past records join the same scrollable list.
+
+## V24.13 — 2026-11-24
+
+Prevent the Holiday and Special markers from clipping on narrow calendar dates
+by stacking them. Keep both labels readable on the November 8 special session.
+
+## V24.12 — 2026-11-24
+
+Refresh the Events calendar with clearer month navigation, at-a-glance monthly
+counts, more readable responsive day tiles, and a stronger selected/today
+distinction. Add a one-tap return to today's date.
+
+## V24.11 — 2026-11-24
+
+Label holiday and economic-event dates directly in the calendar's top-right
+corner, including dates with both. Keep Browse records inside a bounded,
+internally scrolling region.
+
+## V24.10 — 2026-11-24
+
+Fit the Events calendar to the available viewport without clipping event names,
+show complete selected-date details above the directory, and confine scrolling
+to the Browse list. Improve the selected-event card on narrow screens.
+
+## V24.09 — 2026-11-24
+
+Keep the Events tab within the dashboard viewport, place selected-date details
+above the Browse panel, and confine event-list scrolling to that panel. Remove
+the redundant Order Execution broker-account badge from the header.
+
+## V24.08 — 2026-11-24
+
+Show the authenticated broker account ID in the Order Execution header and
+replace its wide next-action banner with compact, feature-specific info icons.
+Each icon reports the feature's next action and account-scoped behavior.
+
+## V24.07 — 2026-11-24
+
+Remove the nested scrollbar from the Events directory and put past records
+behind a clear expandable section. Use a compact responsive calendar grid,
+yellow NSE-holiday tiles and badges, and a filled blue tile for today.
+
+## V24.06 — 2026-11-24
+
+Add a server-enforced Public Order Execution master rollout switch while
+preserving feature-specific access controls and existing Public availability
+when upgrading legacy policy documents. Expose account reconciliation freshness,
+expand partial-fill and manual-stop-cancellation previews, and clarify that the
+platform Live circuit breaker blocks new actions but does not cancel broker
+orders already placed.
+
+## V24.05 — 2026-11-24
+
+Organize Admin Order Execution policy around access, defaults/limits, and Live
+readiness, with advanced controls collapsed and sticky save/reset behavior.
+Keep new accounts OFF and Monitor-only. Add account-side next actions and
+fictional no-order previews, surface pending SELL quantities and protective
+stop mappings, and pause Auto RM after manual stop cancellation until the user
+explicitly resumes protection. Reconcile scale-ins from the broker's current
+weighted average and defer DAY stop changes outside the NSE F&O session.
+
+## V24.04 — 2026-11-24
+
+Make the public login OI preview degrade with an explicit unavailable state
+instead of repeatedly returning 503 when snapshots are absent. Show public
+Kite Connect IP-whitelist and optional postback setup guidance, clarify
+Monitor-only versus Live behavior for Kill Switch and Auto RM, and load Admin
+policy controls without waiting for slow egress-IP discovery. Let eligible
+members and guests open account-scoped controls from their profile menus.
+Verify public member and guest settings save and reload independently.
+
+## V24.03 — 2026-11-24
+
+Add Order Execution as the sixth Admin-only tile inside Admin configuration.
+Keep its policy save controls and account-level activation separate from the
+general desk-settings save flow.
+
+## V24.01 — 2026-11-24
+
+Move Kill Switch and Auto RM activation switches onto the Order Execution
+screen and simplify their settings dialogs. Show recognized option strike,
+type, and expiry for every monitored short position; flag missing instrument
+metadata without guessing contract details or submitting orders.
+
+## V24.00 — 2026-11-24
+
+Add account-isolated Kill Switch and Auto RM controls with Admin policy limits,
+broker order-update monitoring, signed Kite postback support, reconciliation,
+and private execution history. Persist account settings by authenticated user
+and connected broker account with legacy-safe migration. Live execution remains
+opt-in behind server, Admin, and egress-IP gates; guest live orders remain
+blocked.
+
+## V23.08 — 2026-11-24
+
+Place the Events calendar beside a visible, filterable economic-events and NSE
+holiday directory on wide screens, with a stacked layout on phones. Order
+upcoming records before recent history. Show the actual strike-row count for
+the selected OI Change window to expose when the current snapshot is narrower
+than the selected range.
+
 ## V23.07 — 2026-11-23
 
 Use red for weekends, indigo for NSE holidays, and sky blue for special

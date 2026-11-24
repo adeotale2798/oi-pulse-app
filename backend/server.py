@@ -77,7 +77,20 @@ import trade_ledger as ledger
 import desk_guide as desk_guide_svc
 import desk_outside as desk_outside_svc
 import feedback_service as feedback_svc
+from order_execution import (
+    account_defaults_from_global,
+    ensure_indexes as ensure_order_execution_indexes,
+    feature_is_available,
+    load_account_settings,
+    load_global_settings,
+    normalize_account_settings,
+    order_execution_hub,
+    order_execution_scope_id,
+    stream_token_hash,
+    valid_kite_postback_checksum,
+)
 from fastapi import UploadFile, File, Form
+from fastapi.encoders import jsonable_encoder
 
 # cryptography import deferred inside _fernet() to reduce startup import cost
 import base64, hashlib
@@ -126,6 +139,8 @@ def _local_dev_member_account_emails():
 # Create Mongo client and db during startup event to keep import-time footprint low.
 client = None
 db = None
+order_execution_runtime = None
+order_execution_runtime_error = None
 
 _docs_enabled = os.environ.get("API_DOCS_ENABLED", "false").strip().lower() == "true"
 @asynccontextmanager
@@ -2017,7 +2032,7 @@ async def get_login_preview_oi():
         else None
     )
     if not current or (age is not None and age > 25):
-        stored = await _latest_oi_snapshot(idx)
+        stored = await _latest_oi_snapshot(idx, raise_on_error=True)
         if stored:
             current = prefer_newer_snapshot(current, stored)
             if tracker and current is stored:
@@ -2026,7 +2041,15 @@ async def get_login_preview_oi():
                 age = tracker.snapshot_age_seconds(current)
 
     if not current:
-        raise HTTPException(503, "No public preview data available")
+        # A missing snapshot is normal during startup/offline periods; report an
+        # explicit unavailable preview instead of failing the public login page.
+        return {
+            "index": idx,
+            "current": {"index": idx, "strikes": []},
+            "previous": None,
+            "available": False,
+            "data_status": _build_data_status({}, market_is_open, None),
+        }
     if (
         market_is_open
         and tracker
@@ -2060,6 +2083,7 @@ async def get_login_preview_oi():
         "index": idx,
         "current": preview,
         "previous": None,
+        "available": True,
         "data_status": _build_data_status(current, market_is_open, age),
     }
 
@@ -2638,9 +2662,13 @@ def _session_elapsed_minutes(current_ts: str) -> int:
     return min(1440, int(math.ceil(elapsed)))
 
 
-async def _latest_oi_snapshot(idx: str, expiry: Optional[str] = None) -> Optional[dict]:
+async def _latest_oi_snapshot(
+    idx: str, expiry: Optional[str] = None, *, raise_on_error: bool = False
+) -> Optional[dict]:
     """Newest stored chain for this index (optional expiry). Never hits Kite."""
     if db is None:
+        if raise_on_error:
+            raise HTTPException(503, "Market preview storage is unavailable")
         return None
     filt = {"index": idx, **({"expiry": expiry} if expiry else {})}
     try:
@@ -2659,9 +2687,15 @@ async def _latest_oi_snapshot(idx: str, expiry: Optional[str] = None) -> Optiona
                 db.oi_snapshots.find_one(filt, sort=[("timestamp", -1)], projection={"_id": 0}),
                 timeout=2.0,
             )
-        except Exception:
+        except Exception as exc:
+            if raise_on_error:
+                logger.exception("Could not load stored market preview data")
+                raise HTTPException(503, "Market preview storage is unavailable") from exc
             return None
-    except Exception:
+    except Exception as exc:
+        if raise_on_error:
+            logger.exception("Could not load stored market preview data")
+            raise HTTPException(503, "Market preview storage is unavailable") from exc
         return None
 
 
@@ -11093,6 +11127,1222 @@ async def _member_alert_cleanup_loop():
             await asyncio.sleep(30)
 
 
+async def _load_order_execution_settings() -> dict:
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    try:
+        platform = await _find_one_capped(db.settings, {"_id": PLATFORM_CONFIG_ID})
+        return load_global_settings((platform or {}).get("order_execution"))
+    except ValueError as exc:
+        logger.error("Invalid saved Order Execution settings: %s", exc)
+        raise HTTPException(503, "Saved Order Execution settings are invalid") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not load Order Execution settings")
+        raise HTTPException(503, "Order Execution settings are unavailable") from exc
+
+
+async def _order_execution_identity(request: Request) -> dict:
+    if await _admin_from_request(request):
+        user_id = "admin"
+        legacy_owner_id = "admin"
+        broker_account_id = str(getattr(tracker, "kite_user_id", "") or "").strip()
+        role = "admin"
+    else:
+        member = await _member_session_from_request(request)
+        if member:
+            await _member_context(request, "positions")
+            member_id = str(member.get("member_id") or member.get("user_id") or "")
+            if not member_id:
+                raise HTTPException(401, "Member identity is unavailable")
+            kite_doc = await _load_user_kite_doc(member)
+            user_id = f"member:{member_id}"
+            legacy_owner_id = user_id
+            broker_account_id = str((kite_doc or {}).get("kite_user_id") or "").strip()
+            role = "member"
+        else:
+            guest = await _guest_from_request(request)
+            if not guest:
+                raise HTTPException(401, "Sign in required")
+            guest_id = str(guest.get("_id") or "")
+            if not guest_id:
+                raise HTTPException(401, "Broker account identity is unavailable")
+            digest = hashlib.sha256(f"guest:{guest_id}".encode("utf-8")).hexdigest()
+            kite_doc = await _load_user_kite_doc(guest)
+            user_id = f"guest:{digest}"
+            legacy_owner_id = user_id
+            broker_account_id = str((kite_doc or {}).get("kite_user_id") or "").strip()
+            role = "guest"
+
+    if not broker_account_id:
+        raise HTTPException(409, "Connect a broker account before configuring Order Execution")
+    try:
+        owner_id = order_execution_scope_id(user_id, broker_account_id)
+    except ValueError as exc:
+        raise HTTPException(409, "A connected broker account is required") from exc
+    try:
+        # Preserve a migrated account's owner key so its state and audit trail stay attached.
+        existing = await db.order_execution_accounts.find_one(
+            {"user_id": user_id, "broker_account_id": broker_account_id},
+            {"_id": 0, "owner_id": 1},
+        )
+    except Exception as exc:
+        logger.exception("Could not resolve account-scoped Order Execution identity")
+        raise HTTPException(503, "Account protection settings are unavailable") from exc
+    if existing and existing.get("owner_id"):
+        owner_id = str(existing["owner_id"])
+    return {
+        "owner_id": owner_id,
+        "legacy_owner_id": legacy_owner_id,
+        "user_id": user_id,
+        "role": role,
+        "broker_account_id": broker_account_id,
+        "broker_user_id": broker_account_id,
+    }
+
+
+async def _kite_postback_secret_for_account(account: dict) -> Optional[str]:
+    role = account.get("role")
+    if role in ("admin", "guest"):
+        _, secret = await _publisher_api_key_secret()
+        return secret
+    user_id = str(account.get("user_id") or "")
+    if role == "member" and user_id.startswith("member:"):
+        member_id = user_id.removeprefix("member:")
+        user_kite = await db.user_kite.find_one(
+            {"member_id": member_id}, {"api_secret_enc": 1}
+        )
+        return _decrypt_safe((user_kite or {}).get("api_secret_enc"))
+    return None
+
+
+@api_router.post("/order-execution/kite-postback")
+async def order_execution_kite_postback(request: Request):
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > 65536:
+                raise HTTPException(413, "Postback payload is too large")
+        except ValueError as exc:
+            raise HTTPException(400, "Invalid content length") from exc
+
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 65536:
+            raise HTTPException(413, "Postback payload is too large")
+    try:
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(400, "Invalid postback payload") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Invalid postback payload")
+
+    broker_user_id = payload.get("user_id")
+    if not isinstance(broker_user_id, str) or not broker_user_id:
+        raise HTTPException(400, "Postback broker user ID is required")
+
+    try:
+        cursor = db.order_execution_accounts.find(
+            {"broker_account_id": broker_user_id},
+            {"_id": 0, "owner_id": 1, "user_id": 1, "role": 1, "broker_account_id": 1,
+             "kill_switch.enabled": 1, "auto_rm.enabled": 1},
+        ).limit(21)
+        accounts = await cursor.to_list(length=21)
+    except Exception as exc:
+        logger.exception("Could not resolve Kite Order Execution postback account")
+        raise HTTPException(503, "Postback account lookup is unavailable") from exc
+
+    if not accounts:
+        return {"accepted": False, "reason": "account_not_configured"}
+    if len(accounts) > 20:
+        logger.error("Kite postback account lookup exceeded the safe candidate limit")
+        return {"accepted": False, "reason": "account_ambiguous"}
+
+    matching_accounts = []
+    try:
+        for account in accounts:
+            secret = await _kite_postback_secret_for_account(account)
+            if secret and valid_kite_postback_checksum(payload, secret):
+                matching_accounts.append(account)
+    except Exception as exc:
+        logger.exception("Could not verify Kite Order Execution postback")
+        raise HTTPException(503, "Postback verification is unavailable") from exc
+
+    if not matching_accounts:
+        raise HTTPException(401, "Invalid Kite postback checksum")
+    if len(matching_accounts) != 1:
+        logger.warning(
+            "Ignoring Kite postback with ambiguous account ownership for broker user %s",
+            broker_user_id,
+        )
+        return {"accepted": False, "reason": "account_ambiguous"}
+
+    account = matching_accounts[0]
+    owner_id = str(account.get("owner_id") or "")
+    if not owner_id:
+        logger.error("Ignoring Kite postback for account without an owner identifier")
+        return {"accepted": False, "reason": "account_unresolved"}
+
+    global_settings = await _load_order_execution_settings()
+    role = str(account.get("role") or "member")
+    feature_enabled = any(
+        bool((account.get(feature) or {}).get("enabled"))
+        and feature_is_available(feature, role, global_settings)
+        for feature in ("kill_switch", "auto_rm")
+    )
+    if not feature_enabled:
+        return {"accepted": False, "reason": "protection_disabled"}
+    runtime = order_execution_runtime
+    if runtime is None:
+        raise HTTPException(503, "Order Execution runtime is unavailable")
+    try:
+        await runtime.handle_external_order_update(owner_id, payload)
+    except Exception as exc:
+        logger.exception("Could not process verified Kite Order Execution postback")
+        raise HTTPException(503, "Postback processing failed") from exc
+    return {"accepted": True}
+
+
+async def _load_order_execution_account(
+    owner_id: str, global_settings: dict, identity: Optional[dict] = None
+) -> dict:
+    try:
+        stored = None
+        account_query = {"owner_id": owner_id}
+        if identity is not None:
+            user_id = str(identity["user_id"])
+            broker_account_id = str(identity["broker_account_id"])
+            account_query = {
+                "user_id": user_id,
+                "broker_account_id": broker_account_id,
+            }
+            stored = await db.order_execution_accounts.find_one(account_query)
+            if stored is None:
+                legacy = await db.order_execution_accounts.find_one({
+                    "owner_id": identity.get("legacy_owner_id"),
+                    "broker_user_id": broker_account_id,
+                    "$or": [
+                        {"broker_account_id": {"$exists": False}},
+                        {"broker_account_id": broker_account_id},
+                    ],
+                })
+                if legacy:
+                    await db.order_execution_accounts.update_one(
+                        {"owner_id": legacy["owner_id"]},
+                        {"$set": {
+                            "user_id": user_id,
+                            "broker_account_id": broker_account_id,
+                            "settings_version": int(legacy.get("settings_version") or 1),
+                        }},
+                    )
+                    stored = {
+                        **legacy,
+                        "user_id": user_id,
+                        "broker_account_id": broker_account_id,
+                        "settings_version": int(legacy.get("settings_version") or 1),
+                    }
+                    owner_id = str(legacy["owner_id"])
+            if stored is not None:
+                if (
+                    str(stored.get("user_id") or user_id) != user_id
+                    or str(stored.get("broker_account_id") or "") != broker_account_id
+                ):
+                    raise HTTPException(
+                        409,
+                        "Saved Order Execution settings belong to a different broker account",
+                    )
+                owner_id = str(stored.get("owner_id") or owner_id)
+                identity["owner_id"] = owner_id
+        else:
+            stored = await db.order_execution_accounts.find_one(account_query)
+        if stored is None and identity is not None:
+            defaults = load_account_settings(None, global_settings)
+            now = datetime.now(timezone.utc)
+            await db.order_execution_accounts.update_one(
+                account_query,
+                {
+                    "$setOnInsert": {
+                        "owner_id": owner_id,
+                        "user_id": identity["user_id"],
+                        "broker_account_id": identity["broker_account_id"],
+                        "role": identity["role"],
+                        "broker_user_id": identity["broker_account_id"],
+                        "kill_switch": defaults["kill_switch"],
+                        "auto_rm": defaults["auto_rm"],
+                        "settings_version": 1,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                },
+                upsert=True,
+            )
+            stored = await db.order_execution_accounts.find_one(
+                account_query,
+            )
+            if stored is None:
+                raise HTTPException(
+                    503, "Account protection settings could not be initialized"
+                )
+            if stored:
+                owner_id = str(stored.get("owner_id") or owner_id)
+                identity["owner_id"] = owner_id
+            if order_execution_runtime is not None:
+                await order_execution_runtime.refresh_owner(owner_id)
+        return load_account_settings(stored, global_settings)
+    except ValueError as exc:
+        logger.error("Invalid saved Order Execution account settings for %s", owner_id)
+        raise HTTPException(503, "Saved account protection settings are invalid") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not load account Order Execution settings")
+        raise HTTPException(503, "Account protection settings are unavailable") from exc
+
+
+def _order_execution_live_readiness(
+    global_settings: dict, role: str = "admin"
+) -> dict:
+    gates = [
+        {
+            "key": "admin_policy",
+            "ready": bool(global_settings.get("live_execution_allowed")),
+            "message": "Admin has not enabled Live execution",
+        },
+        {
+            "key": "egress_ip_confirmation",
+            "ready": bool(global_settings.get("egress_ip_confirmed")),
+            "message": "Admin has not confirmed the backend egress-IP whitelist",
+        },
+        {
+            "key": "operator_readiness_confirmation",
+            "ready": bool(global_settings.get("operator_readiness_confirmed")),
+            "message": "Operator has not completed approved-account Kite operational verification",
+        },
+        {
+            "key": "server_gate",
+            "ready": (
+                os.environ.get("ORDER_EXECUTION_ALLOW_LIVE", "false").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
+            "message": "The server Live gate is disabled; contact Admin",
+        },
+        {
+            "key": "account_role",
+            "ready": role != "guest",
+            "message": "Guest accounts cannot place Live orders",
+        },
+    ]
+    return {
+        "ready": all(gate["ready"] for gate in gates),
+        "gates": gates,
+        "blockers": [gate["message"] for gate in gates if not gate["ready"]],
+    }
+
+
+def _order_execution_live_is_armed(global_settings: dict, role: str = "admin") -> bool:
+    return bool(_order_execution_live_readiness(global_settings, role)["ready"])
+
+
+async def _order_execution_account_context(owner_id: str) -> Optional[dict]:
+    account = await db.order_execution_accounts.find_one(
+        {"owner_id": owner_id},
+        {
+            "_id": 0,
+            "user_id": 1,
+            "role": 1,
+            "broker_account_id": 1,
+            "broker_user_id": 1,
+        },
+    )
+    if not account:
+        return None
+    role = account.get("role")
+    user_id = str(account.get("user_id") or "")
+    broker_account_id = str(
+        account.get("broker_account_id") or account.get("broker_user_id") or ""
+    )
+    if role == "admin":
+        # A stale publisher session must not monitor a different linked Kite account.
+        kite = (
+            tracker.kite_service.kite
+            if tracker and tracker.kite_service and tracker.mode == "kite"
+            else None
+        )
+        if (
+            not kite
+            or str(getattr(tracker, "kite_user_id", "") or "") != broker_account_id
+            or not getattr(kite, "api_key", None)
+            or not getattr(kite, "access_token", None)
+        ):
+            return None
+        return {
+            "kite": kite,
+            "api_key": kite.api_key,
+            "access_token": kite.access_token,
+            "role": role,
+            "broker_user_id": broker_account_id,
+        }
+    if role == "member" and user_id.startswith("member:"):
+        session = {"member_id": user_id.removeprefix("member:")}
+    elif role == "guest" and user_id.startswith("guest:"):
+        global_settings = await _load_order_execution_settings()
+        if not global_settings["public_rollout_enabled"] or not any(
+            feature["public"] for feature in global_settings["availability"].values()
+        ):
+            return None
+        public_open, _ = await _get_public_access_state()
+        if not public_open:
+            return None
+        user_kite = await db.user_kite.find_one(
+            {"kite_user_id": broker_account_id, "guest_token": {"$exists": True}},
+            {"guest_token": 1},
+        )
+        guest_token = str((user_kite or {}).get("guest_token") or "")
+        guest_digest = hashlib.sha256(f"guest:{guest_token}".encode("utf-8")).hexdigest()
+        # A broker ID can recur across guest sessions; never attach another session's token.
+        if not guest_token or f"guest:{guest_digest}" != user_id:
+            return None
+        guest = await db.guest_sessions.find_one({"_id": guest_token}) if guest_token else None
+        if not guest or guest.get("revoked_at"):
+            return None
+        session = guest
+    else:
+        return None
+
+    kite, status = await _user_kite_client(session)
+    if (
+        not kite
+        or not status.get("connected")
+        or str(status.get("kite_user_id") or "") != broker_account_id
+    ):
+        return None
+    if not getattr(kite, "api_key", None) or not getattr(kite, "access_token", None):
+        return None
+    return {
+        "kite": kite,
+        "api_key": kite.api_key,
+        "access_token": kite.access_token,
+        "role": role,
+        "broker_user_id": broker_account_id,
+    }
+
+
+async def _refresh_order_execution_owner(owner_id: str) -> None:
+    runtime = order_execution_runtime
+    if runtime is not None:
+        await runtime.refresh_owner(owner_id)
+
+
+def _order_execution_reconciliation_health(last_reconciled_at: Any) -> dict[str, Any]:
+    stale_after_seconds = max(
+        60,
+        int(getattr(order_execution_runtime, "reconcile_seconds", 30)) * 3,
+    )
+    reconciled_at = last_reconciled_at
+    if isinstance(reconciled_at, str):
+        try:
+            reconciled_at = datetime.fromisoformat(reconciled_at.replace("Z", "+00:00"))
+        except ValueError:
+            reconciled_at = None
+    age_seconds = None
+    if isinstance(reconciled_at, datetime):
+        if reconciled_at.tzinfo is None:
+            reconciled_at = reconciled_at.replace(tzinfo=timezone.utc)
+        age_seconds = max(
+            0,
+            int((datetime.now(timezone.utc) - reconciled_at.astimezone(timezone.utc)).total_seconds()),
+        )
+    return {
+        "last_reconciled_at": last_reconciled_at,
+        "reconciliation_age_seconds": age_seconds,
+        "reconciliation_stale_after_seconds": stale_after_seconds,
+        "reconciliation_stale": age_seconds is None or age_seconds > stale_after_seconds,
+    }
+
+
+async def _order_execution_feature_response(
+    owner_id: str, feature: str, global_settings: dict, account_settings: dict
+) -> dict:
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    try:
+        state_doc = await db.order_execution_states.find_one(
+            {"owner_id": owner_id},
+            {"_id": 0, "features": 1, "broker": 1},
+        )
+    except Exception as exc:
+        logger.exception("Could not load Order Execution status")
+        raise HTTPException(503, "Order Execution status is unavailable") from exc
+    state_doc = state_doc or {}
+    feature_state = (state_doc.get("features") or {}).get(feature) or {}
+    desired = account_settings[feature]
+    status = feature_state.get("protection_status")
+    reconciliation = _order_execution_reconciliation_health(
+        feature_state.get("last_reconciled_at")
+    )
+    if not desired.get("enabled"):
+        status = "DISABLED"
+    elif order_execution_runtime is None:
+        status = "ERROR"
+    elif status not in {
+        "STARTING", "MONITORING", "ACTIVE", "DEGRADED", "ERROR", "RECONCILING"
+    }:
+        status = "STARTING"
+    return {
+        "settings": desired,
+        "status": status,
+        "constraints": (
+            {
+                "maximum_atm_exclusion_percentage": global_settings["kill_switch"][
+                    "maximum_atm_exclusion_percentage"
+                ],
+                "indices": global_settings["kill_switch"]["indices"],
+                "additional_indices": global_settings["kill_switch"]["additional_indices"],
+                "order_types": global_settings["kill_switch"]["order_types"],
+            }
+            if feature == "kill_switch"
+            else {
+                "minimum_multiplier": global_settings["auto_rm"]["minimum_multiplier"],
+                "maximum_multiplier": global_settings["auto_rm"]["maximum_multiplier"],
+                "maximum_additional_premium": global_settings["auto_rm"][
+                    "maximum_additional_premium"
+                ],
+                "eligible_exchanges": global_settings["auto_rm"]["eligible_exchanges"],
+                "eligible_segments": global_settings["auto_rm"]["eligible_segments"],
+            }
+        ),
+        "broker": state_doc.get("broker") or {"connected": False, "status": "DISCONNECTED"},
+        "summary": {
+            key: feature_state.get(key)
+            for key in (
+                "last_event_at",
+                "last_reconciled_at",
+                "last_action",
+                "protected_positions",
+                "pending_stop_orders",
+                "rejected_stop_orders",
+                "cancelled_orders",
+                "squared_off_quantity",
+                "average_latency_ms",
+                "recent_latency_ms",
+                "error",
+            )
+            if key in feature_state
+        },
+        "reconciliation": {
+            key: value
+            for key, value in reconciliation.items()
+            if key != "last_reconciled_at"
+        },
+        "error": (
+            order_execution_runtime_error or "Order Execution runtime is unavailable"
+            if desired.get("enabled") and order_execution_runtime is None
+            else feature_state.get("error")
+        ),
+        "available": feature_is_available(
+            feature,
+            "admin" if owner_id == "admin" else "public",
+            global_settings,
+        ),
+        "live_execution_available": _order_execution_live_is_armed(
+            global_settings,
+            "admin" if owner_id == "admin" else (
+                "guest" if owner_id.startswith("guest:") else "member"
+            ),
+        ),
+        "live_readiness": _order_execution_live_readiness(
+            global_settings,
+            "admin" if owner_id == "admin" else (
+                "guest" if owner_id.startswith("guest:") else "member"
+            ),
+        ),
+    }
+
+
+@api_router.get("/admin/order-execution/settings")
+async def admin_order_execution_settings_get(_admin: bool = Depends(require_admin)):
+    settings = await _load_order_execution_settings()
+    return {
+        "settings": settings,
+        "defaults": load_global_settings(),
+        "live_readiness": _order_execution_live_readiness(settings),
+    }
+
+
+@api_router.put("/admin/order-execution/settings")
+async def admin_order_execution_settings_put(
+    payload: dict, _admin: bool = Depends(require_admin)
+):
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    try:
+        settings = load_global_settings(payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    from oi_service import INDEX_CONFIG
+
+    recognized_additional_indices = {
+        str(index_id).upper()
+        for index_id, config in INDEX_CONFIG.items()
+        if str(config.get("quote_kind") or "index").lower() == "index"
+        and str(index_id).upper() not in ("NIFTY", "BANKNIFTY", "SENSEX")
+    }
+    if any(
+        index not in recognized_additional_indices
+        for index in settings["kill_switch"]["additional_indices"]
+    ):
+        raise HTTPException(400, "Additional index coverage must match a recognized index in the server configuration")
+    if settings["live_execution_allowed"]:
+        readiness = _order_execution_live_readiness(settings)
+        if not readiness["ready"]:
+            raise HTTPException(
+                400,
+                "Live execution requires every readiness gate: "
+                + "; ".join(readiness["blockers"]),
+            )
+    try:
+        await db.settings.update_one(
+            {"_id": PLATFORM_CONFIG_ID},
+            {"$set": {"order_execution": settings}},
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.exception("Could not save global Order Execution settings")
+        raise HTTPException(503, "Order Execution settings could not be saved") from exc
+    if order_execution_runtime is not None:
+        await order_execution_runtime.refresh_all()
+    return {
+        "ok": True,
+        "settings": settings,
+        "live_readiness": _order_execution_live_readiness(settings),
+    }
+
+
+@api_router.get("/order-execution/status")
+async def order_execution_status(request: Request):
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    account = await _load_order_execution_account(
+        identity["owner_id"], global_settings, identity
+    )
+    return {
+        "kill_switch": await _order_execution_feature_response(
+            identity["owner_id"], "kill_switch", global_settings, account
+        ),
+        "auto_rm": await _order_execution_feature_response(
+            identity["owner_id"], "auto_rm", global_settings, account
+        ),
+    }
+
+
+async def _order_execution_get_feature(request: Request, feature: str) -> dict:
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    if not feature_is_available(feature, identity["role"], global_settings):
+        raise HTTPException(403, f"{feature.replace('_', ' ').title()} is not available")
+    account = await _load_order_execution_account(
+        identity["owner_id"], global_settings, identity
+    )
+    return await _order_execution_feature_response(
+        identity["owner_id"], feature, global_settings, account
+    )
+
+
+async def _order_execution_put_feature(
+    request: Request, feature: str, payload: dict
+) -> dict:
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    if not feature_is_available(feature, identity["role"], global_settings):
+        raise HTTPException(403, f"{feature.replace('_', ' ').title()} is not available")
+    settings_payload = payload.get("settings")
+    if not isinstance(settings_payload, dict):
+        raise HTTPException(400, "Feature settings are required")
+    previous = await _load_order_execution_account(
+        identity["owner_id"], global_settings, identity
+    )
+    if settings_payload.get("enabled") and not previous[feature].get("enabled"):
+        if payload.get("confirm_enable") is not True:
+            raise HTTPException(400, "Explicit confirmation is required to enable protection")
+    if (
+        feature == "auto_rm"
+        and settings_payload.get("adopt_existing_positions")
+        and not previous["auto_rm"].get("adopt_existing_positions")
+        and payload.get("confirm_adopt_existing") is not True
+    ):
+        raise HTTPException(400, "Explicit confirmation is required to adopt existing positions")
+    if settings_payload.get("mode") == "live":
+        if previous[feature].get("mode") != "live" and payload.get("confirm_live") is not True:
+            raise HTTPException(400, "Explicit confirmation is required for live execution")
+        if not _order_execution_live_is_armed(global_settings, identity["role"]):
+            raise HTTPException(403, "Live execution is not armed by the Admin and server")
+    if settings_payload.get("enabled") and order_execution_runtime is None:
+        raise HTTPException(503, "Order Execution runtime is not ready")
+
+    candidate = {
+        "kill_switch": previous["kill_switch"],
+        "auto_rm": previous["auto_rm"],
+    }
+    candidate[feature] = settings_payload
+    # Validate the feature being changed without blocking it on an older value
+    # in the other, disabled feature after Admin tightens global limits.
+    validation_candidate = {
+        "kill_switch": (
+            candidate["kill_switch"]
+            if feature == "kill_switch"
+            else account_defaults_from_global(global_settings)["kill_switch"]
+        ),
+        "auto_rm": (
+            candidate["auto_rm"]
+            if feature == "auto_rm"
+            else account_defaults_from_global(global_settings)["auto_rm"]
+        ),
+    }
+    try:
+        normalized = normalize_account_settings(validation_candidate, global_settings)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    candidate[feature] = normalized[feature]
+    now = datetime.now(timezone.utc)
+    try:
+        account_values = {
+            "owner_id": identity["owner_id"],
+            "user_id": identity["user_id"],
+            "broker_account_id": identity["broker_account_id"],
+            "role": identity["role"],
+            "kill_switch": candidate["kill_switch"],
+            "auto_rm": candidate["auto_rm"],
+            "updated_at": now,
+        }
+        if identity.get("broker_user_id"):
+            account_values["broker_user_id"] = identity["broker_user_id"]
+        if (
+            feature == "auto_rm"
+            and normalized[feature]["enabled"]
+            and not previous[feature].get("enabled")
+        ):
+            account_values["auto_rm_activated_at"] = now
+        await db.order_execution_accounts.update_one(
+            {
+                "owner_id": identity["owner_id"],
+                "user_id": identity["user_id"],
+                "broker_account_id": identity["broker_account_id"],
+            },
+            {
+                "$set": account_values,
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+        )
+    except Exception as exc:
+        logger.exception("Could not save account Order Execution settings")
+        raise HTTPException(503, "Account protection settings could not be saved") from exc
+    try:
+        audit_key = hashlib.sha256(
+            f"{identity['owner_id']}:{feature}:{now.isoformat()}".encode("utf-8")
+        ).hexdigest()
+        await db.order_execution_events.insert_one({
+            "event_key": audit_key,
+            "owner_id": identity["owner_id"],
+            "feature": feature,
+            "event_type": "settings_changed",
+            "enabled": normalized[feature]["enabled"],
+            "mode": normalized[feature]["mode"],
+            "created_at": now,
+            "status": "SAVED",
+        })
+    except Exception as exc:
+        logger.exception("Could not audit account Order Execution settings change")
+        raise HTTPException(503, "Settings saved, but the audit record could not be written") from exc
+    await _refresh_order_execution_owner(identity["owner_id"])
+    return await _order_execution_feature_response(
+        identity["owner_id"], feature, global_settings, candidate
+    )
+
+
+@api_router.get("/order-execution/kill-switch")
+async def order_execution_kill_switch_get(request: Request):
+    return await _order_execution_get_feature(request, "kill_switch")
+
+
+@api_router.put("/order-execution/kill-switch")
+async def order_execution_kill_switch_put(request: Request, payload: dict):
+    return await _order_execution_put_feature(request, "kill_switch", payload)
+
+
+@api_router.get("/order-execution/auto-rm")
+async def order_execution_auto_rm_get(request: Request):
+    return await _order_execution_get_feature(request, "auto_rm")
+
+
+@api_router.put("/order-execution/auto-rm")
+async def order_execution_auto_rm_put(request: Request, payload: dict):
+    return await _order_execution_put_feature(request, "auto_rm", payload)
+
+
+async def _order_execution_history(request: Request, feature: str) -> dict:
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    if not feature_is_available(feature, identity["role"], global_settings):
+        raise HTTPException(403, f"{feature.replace('_', ' ').title()} is not available")
+    cursor = (
+        db.order_execution_events.find(
+            {"owner_id": identity["owner_id"], "feature": feature},
+            {"_id": 0, "owner_id": 0, "event_key": 0},
+        )
+        .sort("created_at", -1)
+        .limit(100)
+    )
+    try:
+        events = await cursor.to_list(length=100)
+    except Exception as exc:
+        logger.exception("Could not load Order Execution history")
+        raise HTTPException(503, "Execution history is unavailable") from exc
+    return {"events": events}
+
+
+@api_router.get("/order-execution/kill-switch/history")
+async def order_execution_kill_switch_history(request: Request):
+    return await _order_execution_history(request, "kill_switch")
+
+
+@api_router.get("/order-execution/auto-rm/history")
+async def order_execution_auto_rm_history(request: Request):
+    return await _order_execution_history(request, "auto_rm")
+
+
+@api_router.get("/order-execution/auto-rm/positions")
+async def order_execution_auto_rm_positions(request: Request):
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    if not feature_is_available("auto_rm", identity["role"], global_settings):
+        raise HTTPException(403, "Auto RM is not available")
+    state = await db.order_execution_states.find_one(
+        {"owner_id": identity["owner_id"]},
+        {"_id": 0, "features.auto_rm": 1},
+    )
+    auto_rm_state = (state or {}).get("features", {}).get("auto_rm", {})
+    return {
+        "positions": auto_rm_state.get("positions", []),
+        "pending_sell_orders": auto_rm_state.get("pending_sell_orders", []),
+    }
+
+
+@api_router.post("/order-execution/auto-rm/resume")
+async def order_execution_auto_rm_resume(request: Request, payload: dict):
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    if payload.get("confirm_resume") is not True:
+        raise HTTPException(400, "Explicit confirmation is required to resume protection")
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    if not feature_is_available("auto_rm", identity["role"], global_settings):
+        raise HTTPException(403, "Auto RM is not available")
+    account = await _load_order_execution_account(
+        identity["owner_id"], global_settings, identity
+    )
+    if not account["auto_rm"]["enabled"]:
+        raise HTTPException(400, "Enable Auto RM for this account before resuming protection")
+    symbol = str(payload.get("tradingsymbol") or "").strip().upper()
+    product = str(payload.get("product") or "").strip()
+    if not symbol or len(symbol) > 64 or not product or len(product) > 32:
+        raise HTTPException(400, "A valid trading symbol and product are required")
+    query = {
+        "owner_id": identity["owner_id"],
+        "tradingsymbol": symbol,
+        "product": product,
+        "status": "PAUSED_BY_USER",
+    }
+    mapping = await db.order_execution_protections.find_one(query, {"_id": 0})
+    if mapping is None:
+        existing = await db.order_execution_protections.find_one(
+            {
+                "owner_id": identity["owner_id"],
+                "tradingsymbol": symbol,
+                "product": product,
+            },
+            {"_id": 0, "status": 1},
+        )
+        if existing and existing.get("status") == "REARM_REQUESTED":
+            return {"status": "REARM_REQUESTED"}
+        raise HTTPException(404, "No user-paused protection exists for this position")
+    now = datetime.now(timezone.utc)
+    try:
+        await db.order_execution_protections.update_one(
+            query,
+            {
+                "$set": {
+                    "status": "REARM_REQUESTED",
+                    "replacement_pending": True,
+                    "retry_count": 0,
+                    "error": None,
+                    "updated_at": now,
+                },
+                "$unset": {"suppressed_by_user_at": ""},
+            },
+        )
+        await db.order_execution_events.insert_one({
+            "event_key": hashlib.sha256(
+                f"{identity['owner_id']}:auto-rm-resume:{symbol}:{product}:{now.isoformat()}".encode()
+            ).hexdigest(),
+            "owner_id": identity["owner_id"],
+            "feature": "auto_rm",
+            "event_type": "protection_resume_requested",
+            "trading_symbol": symbol,
+            "product": product,
+            "status": "REARM_REQUESTED",
+            "created_at": now,
+        })
+    except Exception as exc:
+        logger.exception("Could not request Auto RM protection resume")
+        raise HTTPException(503, "Protection resume request could not be saved") from exc
+    await _refresh_order_execution_owner(identity["owner_id"])
+    return {"status": "REARM_REQUESTED"}
+
+
+@api_router.get("/order-execution/broker-health")
+async def order_execution_broker_health(request: Request):
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    state = await db.order_execution_states.find_one(
+        {"owner_id": identity["owner_id"]},
+        {"_id": 0, "broker": 1},
+    )
+    try:
+        import cas_bridge
+
+        egress = await asyncio.to_thread(cas_bridge.detect_backend_egress_ip)
+    except Exception as exc:
+        logger.exception("Could not detect backend broker egress IP")
+        egress = {"ip": None, "source": "unavailable", "error": type(exc).__name__}
+    return {
+        "broker": (state or {}).get("broker") or {
+            "connected": False,
+            "status": "DISCONNECTED",
+        },
+        "backend_egress_ip": egress.get("ip"),
+        "egress_ip_source": egress.get("source"),
+        "egress_ip_confirmed_by_admin": global_settings["egress_ip_confirmed"],
+        "live_readiness": _order_execution_live_readiness(
+            global_settings, identity["role"]
+        ),
+        "whitelist_note": (
+            "Admin confirmation is operational only; Kite does not expose a check "
+            "that proves this backend IP is whitelisted."
+        ),
+    }
+
+
+def _order_execution_audit_day_window(
+    now: Optional[datetime] = None,
+) -> tuple[str, datetime, datetime]:
+    from market_hours import IST
+
+    local_now = (now or datetime.now(timezone.utc)).astimezone(IST)
+    start_ist = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_ist = start_ist + timedelta(days=1)
+    return (
+        local_now.date().isoformat(),
+        start_ist.astimezone(timezone.utc),
+        end_ist.astimezone(timezone.utc),
+    )
+
+
+def _order_execution_audit_fields(row: dict, fields: tuple[str, ...]) -> dict:
+    return {key: row.get(key) for key in fields if row.get(key) is not None}
+
+
+@api_router.get("/admin/order-execution/audit/today")
+async def admin_order_execution_audit_today(_admin: bool = Depends(require_admin)):
+    """Read existing execution records and today's Admin Kite order/trade snapshot."""
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+
+    day, start_utc, end_utc = _order_execution_audit_day_window()
+    try:
+        account_cursor = db.order_execution_accounts.find(
+            {"user_id": "admin", "role": "admin"},
+            {"_id": 0, "owner_id": 1, "broker_account_id": 1, "updated_at": 1},
+        ).limit(20)
+        accounts = await account_cursor.to_list(length=20)
+        accounts = [
+            account for account in accounts
+            if account.get("owner_id") and account.get("broker_account_id")
+        ]
+    except Exception as exc:
+        logger.exception("Could not resolve Admin execution audit account")
+        raise HTTPException(503, "Admin execution account is unavailable") from exc
+
+    current_broker_id = str(getattr(tracker, "kite_user_id", "") or "").strip()
+    current_account = next(
+        (
+            account for account in accounts
+            if current_broker_id
+            and str(account.get("broker_account_id") or "") == current_broker_id
+        ),
+        None,
+    )
+    if current_account is None and not current_broker_id and accounts:
+        def account_updated_at(account: dict) -> datetime:
+            value = account.get("updated_at")
+            if not isinstance(value, datetime):
+                return datetime.min.replace(tzinfo=timezone.utc)
+            if value.tzinfo is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+
+        current_account = max(accounts, key=account_updated_at)
+    owner_ids = [str(current_account["owner_id"])] if current_account else []
+
+    events = []
+    protections = []
+    if owner_ids:
+        try:
+            event_cursor = (
+                db.order_execution_events.find(
+                    {
+                        "owner_id": {"$in": owner_ids},
+                        "feature": {"$in": ["kill_switch", "auto_rm"]},
+                        "created_at": {"$gte": start_utc, "$lt": end_utc},
+                    },
+                    {"_id": 0, "owner_id": 0, "event_key": 0},
+                )
+                .sort("created_at", -1)
+                .limit(500)
+            )
+            events = await event_cursor.to_list(length=500)
+            protection_cursor = (
+                db.order_execution_protections.find(
+                    {
+                        "owner_id": {"$in": owner_ids},
+                        "updated_at": {"$gte": start_utc, "$lt": end_utc},
+                    },
+                    {"_id": 0, "owner_id": 0},
+                )
+                .sort("updated_at", -1)
+                .limit(500)
+            )
+            protections = await protection_cursor.to_list(length=500)
+        except Exception as exc:
+            logger.exception("Could not load Admin execution audit records")
+            raise HTTPException(503, "Execution audit records are unavailable") from exc
+
+    order_ids = {
+        str(order_id)
+        for event in events
+        for order_id in (event.get("broker_order_id"), event.get("square_off_order_id"))
+        if order_id
+    }
+    protection_ids = {
+        str(mapping.get("broker_order_id"))
+        for mapping in protections
+        if mapping.get("broker_order_id")
+    }
+    order_tags = {
+        str(mapping.get("order_tag"))
+        for mapping in protections
+        if mapping.get("order_tag")
+    }
+
+    snapshot = {
+        "account_connected": False,
+        "orders_available": False,
+        "trades_available": False,
+        "orders_error": None,
+        "trades_error": None,
+        "generated_at": datetime.now(timezone.utc),
+        "orders": [],
+        "trades": [],
+    }
+    current_owner_id = str((current_account or {}).get("owner_id") or "")
+    if current_owner_id:
+        try:
+            context = await _order_execution_account_context(current_owner_id)
+        except Exception as exc:
+            logger.exception("Could not resolve Admin Kite session for execution audit")
+            context = None
+            snapshot["orders_error"] = "Could not resolve the Admin Kite session."
+            snapshot["trades_error"] = snapshot["orders_error"]
+        if context:
+            snapshot["account_connected"] = True
+            kite = context["kite"]
+            raw_orders = None
+            raw_trades = None
+            try:
+                raw_orders = await asyncio.to_thread(kite.orders)
+                if not isinstance(raw_orders, list):
+                    raise TypeError("Kite order book response was not a list")
+                snapshot["orders_available"] = True
+            except Exception as exc:
+                logger.exception("Could not read Admin Kite order book for execution audit")
+                snapshot["orders_error"] = "Kite order book could not be loaded."
+            try:
+                raw_trades = await asyncio.to_thread(kite.trades)
+                if not isinstance(raw_trades, list):
+                    raise TypeError("Kite trade book response was not a list")
+                snapshot["trades_available"] = True
+            except Exception as exc:
+                logger.exception("Could not read Admin Kite trade book for execution audit")
+                snapshot["trades_error"] = "Kite trade book could not be loaded."
+
+            if raw_orders is not None:
+                order_fields = (
+                    "order_id", "parent_order_id", "tag", "status", "status_message",
+                    "exchange", "tradingsymbol", "transaction_type", "order_type",
+                    "product", "quantity", "filled_quantity", "pending_quantity",
+                    "cancelled_quantity", "price", "trigger_price", "average_price",
+                    "order_timestamp", "exchange_timestamp", "exchange_update_timestamp",
+                )
+                snapshot["orders"] = [
+                    _order_execution_audit_fields(order, order_fields)
+                    for order in raw_orders
+                    if isinstance(order, dict)
+                    and (
+                        str(order.get("order_id") or "") in (order_ids | protection_ids)
+                        or str(order.get("tag") or "").startswith(("SLZKS", "SLZRM"))
+                        or str(order.get("tag") or "") in order_tags
+                    )
+                ]
+            if raw_trades is not None:
+                order_trade_ids = {
+                    str(order.get("order_id"))
+                    for order in snapshot["orders"]
+                    if order.get("order_id")
+                }
+                trade_fields = (
+                    "trade_id", "order_id", "exchange", "tradingsymbol",
+                    "transaction_type", "product", "quantity", "price", "fill_timestamp",
+                )
+                snapshot["trades"] = [
+                    _order_execution_audit_fields(trade, trade_fields)
+                    for trade in raw_trades
+                    if isinstance(trade, dict)
+                    and str(trade.get("order_id") or "") in order_trade_ids
+                ]
+        elif not snapshot["orders_error"]:
+            snapshot["orders_error"] = "Admin Kite is not connected; broker verification is unavailable."
+            snapshot["trades_error"] = snapshot["orders_error"]
+    else:
+        snapshot["orders_error"] = "No Admin execution account is available for broker verification."
+        snapshot["trades_error"] = snapshot["orders_error"]
+
+    snapshot["generated_at"] = datetime.now(timezone.utc)
+    return {
+        "date": day,
+        "timezone": "Asia/Kolkata",
+        "read_only": True,
+        "generated_at": snapshot["generated_at"],
+        "events": events,
+        "protections": protections,
+        "broker_snapshot": snapshot,
+    }
+
+
+@api_router.post("/order-execution/stream-token")
+async def order_execution_stream_token(request: Request):
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    account = await _load_order_execution_account(
+        identity["owner_id"], global_settings, identity
+    )
+    if not any(
+        account[feature]["enabled"]
+        and feature_is_available(feature, identity["role"], global_settings)
+        for feature in ("kill_switch", "auto_rm")
+    ):
+        raise HTTPException(403, "No available Order Execution feature is enabled")
+    token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    try:
+        await db.order_execution_stream_tokens.insert_one({
+            "token_hash": stream_token_hash(token),
+            "owner_id": identity["owner_id"],
+            "role": identity["role"],
+            "expires_at": now + timedelta(seconds=60),
+            "created_at": now,
+        })
+    except Exception as exc:
+        logger.exception("Could not create Order Execution stream token")
+        raise HTTPException(503, "Live status stream is unavailable") from exc
+    return {"token": token, "expires_in": 60}
+
+
+@app.websocket("/api/order-execution/stream")
+async def order_execution_stream(websocket: WebSocket):
+    token = websocket.query_params.get("token", "")
+    try:
+        token_hash = stream_token_hash(token)
+        record = await db.order_execution_stream_tokens.find_one_and_delete(
+            {
+                "token_hash": token_hash,
+                "expires_at": {"$gt": datetime.now(timezone.utc)},
+            },
+            projection={"owner_id": 1},
+        )
+    except ValueError:
+        record = None
+    except Exception:
+        logger.exception("Order Execution stream authentication failed")
+        await websocket.close(code=1011)
+        return
+    if not record or not record.get("owner_id"):
+        await websocket.close(code=4401)
+        return
+    owner_id = record["owner_id"]
+    await websocket.accept()
+    queue = order_execution_hub.subscribe(owner_id)
+    last_snapshot = None
+    try:
+        await websocket.send_json({"type": "connected"})
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=5)
+                await websocket.send_json(event)
+            except asyncio.TimeoutError:
+                # DB snapshots also bridge updates when HTTP and WebSocket land on different workers.
+                state = await db.order_execution_states.find_one(
+                    {"owner_id": owner_id},
+                    {"_id": 0, "broker": 1, "features": 1},
+                )
+                latest_event = await db.order_execution_events.find_one(
+                    {"owner_id": owner_id},
+                    {
+                        "_id": 0,
+                        "owner_id": 0,
+                        "event_key": 0,
+                    },
+                    sort=[("created_at", -1)],
+                )
+                snapshot = jsonable_encoder({
+                    "type": "snapshot",
+                    "state": state or {},
+                    "latest_event": latest_event,
+                })
+                fingerprint = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+                if fingerprint != last_snapshot:
+                    await websocket.send_json(snapshot)
+                    last_snapshot = fingerprint
+                else:
+                    await websocket.send_json({"type": "heartbeat"})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("Order Execution status stream failed")
+    finally:
+        order_execution_hub.unsubscribe(owner_id, queue)
+
+
 app.include_router(api_router)
 
 
@@ -11394,6 +12644,12 @@ async def _ensure_mongo_indexes():
         logger.warning(f"index creation warn: {e}")
 
 
+async def _ensure_order_execution_indexes():
+    from order_execution import ensure_indexes
+
+    await ensure_indexes(db)
+
+
 async def _seed_last_snapshots():
     try:
         wanted = list(DESK_IDS)
@@ -11449,7 +12705,14 @@ async def _event_calendar_refresh_loop():
 async def _boot_rest():
     global straddle_sampler_task, poll_watchdog_task, journal_eod_task, member_alert_cleanup_task
     global market_intel_task, market_intel_stop, adr_task, adr_stop, event_calendar_task
+    global order_execution_runtime, order_execution_runtime_error
     await _ensure_mongo_indexes()
+    try:
+        await _ensure_order_execution_indexes()
+        order_execution_runtime_error = None
+    except Exception as exc:
+        order_execution_runtime_error = "Order Execution MongoDB indexes could not be verified"
+        logger.exception("Order Execution indexes unavailable; runtime will remain disabled")
     try:
         await asyncio.wait_for(tracker.load_credentials(), timeout=20)
     except Exception as e:
@@ -11459,6 +12722,21 @@ async def _boot_rest():
     except Exception as e:
         logger.warning("load_settings on startup: %s", e)
     await tracker.start()
+    from order_execution_runtime import OrderExecutionRuntime
+    from oi_service import INDEX_CONFIG
+
+    if order_execution_runtime_error is None:
+        order_execution_runtime = OrderExecutionRuntime(
+            db=db,
+            account_provider=_order_execution_account_context,
+            settings_provider=_load_order_execution_settings,
+            instrument_provider=lambda: tracker.kite_service.instrument_rows()
+            if tracker and tracker.kite_service
+            else [],
+            index_config_provider=lambda: INDEX_CONFIG,
+            live_gate=_order_execution_live_is_armed,
+        )
+        await order_execution_runtime.start()
     try:
         import cas_bridge
 
@@ -11508,6 +12786,11 @@ async def _boot_rest():
 
 
 async def _shutdown():
+    if order_execution_runtime is not None:
+        try:
+            await order_execution_runtime.stop()
+        except Exception:
+            logger.exception("Could not stop Order Execution runtime")
     try:
         if tracker:
             await tracker.stop()

@@ -593,6 +593,35 @@ def test_public_login_oi_preview_is_limited_to_nearby_strikes(monkeypatch):
     assert "provider_metadata" not in payload["current"]
     assert "source" not in payload["current"]
     assert payload["previous"] is None
+    assert payload["available"] is True
+
+
+def test_public_login_oi_preview_degrades_cleanly_without_data(monkeypatch):
+    monkeypatch.setattr(server, "tracker", FakeTracker())
+    monkeypatch.setattr(server, "db", type("DB", (), {"oi_snapshots": FakeCollection()})())
+
+    response = TestClient(server.app).get("/api/public/login-preview/oi")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["available"] is False
+    assert payload["current"] == {"index": "NIFTY", "strikes": []}
+    assert payload["previous"] is None
+    assert payload["data_status"]["is_live"] is False
+
+
+def test_public_login_oi_preview_degrades_cleanly_when_snapshot_store_fails(monkeypatch):
+    class FailingSnapshots:
+        async def find_one(self, *args, **kwargs):
+            raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(server, "tracker", FakeTracker())
+    monkeypatch.setattr(server, "db", type("DB", (), {"oi_snapshots": FailingSnapshots()})())
+
+    response = TestClient(server.app).get("/api/public/login-preview/oi")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Market preview storage is unavailable"
 
 
 def test_market_data_page_visibility_is_enforced(monkeypatch):

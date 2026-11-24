@@ -17,24 +17,50 @@ interaction available in both desktop and mobile tab bars.
 
 ### Events calendar
 
-The Events page uses a month-navigable calendar. Dates combine the current
-NSE holiday list (including Admin-uploaded years) with the curated economic
-calendar; selecting a marked day shows all entries for that date. Within the
-Dashboard, the calendar panel scrolls independently so its full month and
-selected-day details remain reachable on short screens. Weekends are red,
-NSE holidays are indigo, and special sessions are blue. Economic events use
-criticality colors: critical red, high orange, medium amber, and low slate.
-A bottom directory filters the full historical and upcoming event/holiday
-records. The Events tile's calendar shortcut restores a user-hidden Events tab
-before opening it;
+The Events page uses a month-navigable calendar beside a browsable, filterable
+directory on wide screens; narrow screens stack the two panels. Dates combine
+the current NSE holiday list (including Admin-uploaded years) with the curated
+economic calendar; selecting a marked day shows all entries for that date.
+The directory shows upcoming items first and keeps past items behind a
+separately expandable, keyboard-accessible section. It has no nested scroll
+region; on phones, the compact calendar and directory use the normal page flow.
+Today is blue, NSE holidays are yellow, weekends are red, and special sessions
+are blue. Economic events use criticality colors: critical red, high orange,
+medium amber, and low slate.
+The OI Change strike selector reports the actual strike rows in the selected
+window so a narrow snapshot is distinguishable from a wider selection.
+The Events tile's calendar shortcut restores a user-hidden Events tab before opening it;
 if the page is disabled by account access settings, the shortcut explains why
 it cannot open rather than silently doing nothing.
+Below tablet width, the Events tab opens directly to the scrollable economic
+events and NSE holidays directory; the compact month calendar and selected-day
+details remain available on tablets and desktop.
 
 ### Admin Settings sections
 
 Admin Settings places Configuration, Terms & disclosures, and User feedback
 behind top-level section buttons. Only the selected section is displayed; the
 configuration Save action appears only while Configuration is selected.
+
+### Order Execution
+
+The Dashboard's Kill Switch and Auto RM controls use account-specific broker
+sessions, persistent execution state, and independent user activation. Admin
+Settings controls feature availability and policy limits; it does not activate
+protection on an account. Settings are persisted under the authenticated user
+and connected broker account pair; never accept either identity from a request
+payload or reuse one account's state after a broker-account change. Live
+execution remains gated off by default. Follow
+[ORDER_EXECUTION.md](./ORDER_EXECUTION.md) for the architecture, API,
+postback configuration, safety gates, and operational validation required
+before enabling live orders. Public members and guests access their own
+controls from the account profile menu only when Admin enables the feature;
+guests remain unable to submit live orders.
+The Admin menu's Daily execution audit is read-only and reconciles the day's
+existing app records with the Admin Kite orderbook and trade book; it creates
+no audit-specific database records. Phone and tablet Admin tools stay within
+the viewport and scroll internally; the audit uses complete stacked records
+below desktop width, including trade fills, tags, and broker/application status.
 
 The authenticated live dashboard shows a dismissible, role-aware getting-started
 guide on its main page. Its browser-local dismissal is scoped by role, and its
@@ -430,7 +456,7 @@ Public vs desk book: guests never see publisher positions, journal, or header To
 - Preserve old paths. Additive JSON keys only.
 - Admin vs public: `Depends(require_admin)` vs existing guest rules.
 - Document in [ABOUT.md](./ABOUT.md) if it is user-facing.
-- **API Configuration is automatic:** add the provider URL in its backend module and the running source inventory will include it in Admin → API Configuration. Add its hostname metadata in `backend/external_api_registry.py` when it is a new provider, and use the shared HTTP telemetry wrapper; never create a separate hand-maintained API-settings list.
+- **API Configuration is automatic:** add a provider URL in its backend module and the source inventory will include it in Admin → API Configuration. Add hostname metadata in `backend/external_api_registry.py` for a new provider; register runtime-assembled URLs and SDK route templates explicitly there. Use the shared HTTP telemetry wrapper; keep telemetry separated by HTTP method and never store credentials, headers, bodies, or responses. This inventory covers outbound provider APIs, not internal `/api` routes.
 
 ## Add a Mongo collection
 

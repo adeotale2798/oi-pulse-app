@@ -42,6 +42,9 @@ HOSTS = {
     "api.x.ai": ("xai", "xAI Grok", "AI", "API key"),
     "api.groq.com": ("groq", "Groq", "AI", "API key"),
     "openrouter.ai": ("openrouter", "OpenRouter", "AI", "API key"),
+    "oauth2.googleapis.com": ("google-oauth", "Google OAuth", "Authentication", "OAuth client credentials"),
+    "openidconnect.googleapis.com": ("google-oauth", "Google OAuth", "Authentication", "OAuth client credentials"),
+    "api.razorpay.com": ("razorpay", "Razorpay", "Payments", "API credentials"),
 }
 
 MODULE_HINTS = {
@@ -64,17 +67,31 @@ def classify_external_url(raw_url: str) -> Optional[Dict[str, str]]:
         parsed = urlparse(str(raw_url or ""))
     except Exception:
         return None
-    host = (parsed.netloc or "").lower().split(":", 1)[0]
+    host = (parsed.hostname or "").lower()
     meta = HOSTS.get(host)
     if not meta:
         return None
     provider_id, provider, category, auth = meta
+    endpoint = parsed.path or "/"
+    if provider_id == "telegram":
+        match = re.match(r"^/bot[^/]+/(sendMessage|sendPhoto|sendDocument)(?:/.*)?$", endpoint)
+        if match:
+            endpoint = f"/bot{{token}}/{match.group(1)}"
+        elif endpoint.startswith("/bot"):
+            endpoint = "/bot{token}/<method>"
+    elif provider_id == "razorpay":
+        endpoint = re.sub(r"^(/v1/plans)/[^/]+$", r"\1/{plan_id}", endpoint)
+        endpoint = re.sub(
+            r"^(/v1/subscriptions)/[^/]+(/cancel)$",
+            r"\1/{subscription_id}\2",
+            endpoint,
+        )
     return {
         "provider_id": provider_id,
         "provider": provider,
         "category": category,
         "auth": auth,
-        "endpoint": parsed.path or "/",
+        "endpoint": endpoint,
         "host": "Broker API" if provider_id in {"kite-connect", "kite-login", "zerodha"} else host,
     }
 
@@ -85,7 +102,13 @@ def _clean_url(raw: str) -> str:
 
 def _source_rows() -> Iterable[Dict[str, Any]]:
     for path in ROOT.glob("*.py"):
-        if path.name.startswith("test_") or path.name in {"server.py"}:
+        if path.name.startswith("test_") or path.name in {
+            "desk_guide.py",
+            "desk_llm.py",
+            "external_api_registry.py",
+            "notifier.py",
+            "server.py",
+        }:
             continue
         try:
             text = path.read_text(encoding="utf-8")
@@ -107,6 +130,83 @@ def _source_rows() -> Iterable[Dict[str, Any]]:
             }
 
 
+def _provider_row(
+    hit: Dict[str, str],
+    endpoint: str,
+    method: str,
+    module: str,
+    purpose: str,
+    code_reference: str,
+) -> Dict[str, Any]:
+    return {
+        **hit,
+        "endpoint": endpoint,
+        "method": method,
+        "module": module,
+        "purpose": purpose,
+        "code_references": [code_reference],
+        "enabled": True,
+    }
+
+
+def _server_api_rows() -> Iterable[Dict[str, Any]]:
+    """Include explicit server integrations whose URLs are assembled at runtime."""
+    routes = [
+        (
+            "https://oauth2.googleapis.com/token",
+            "/token",
+            "POST",
+            "Google Sign-In",
+            "Exchange the one-time Google authorization code for tokens.",
+        ),
+        (
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            "/v1/userinfo",
+            "GET",
+            "Google Sign-In",
+            "Verify the Google identity returned for member sign-in.",
+        ),
+        (
+            "https://api.razorpay.com/v1/plans/",
+            "/v1/plans/{plan_id}",
+            "GET",
+            "Membership Billing",
+            "Verify the configured Razorpay plan before creating a subscription.",
+        ),
+        (
+            "https://api.razorpay.com/v1/subscriptions",
+            "/v1/subscriptions",
+            "POST",
+            "Membership Billing",
+            "Create a member's Razorpay subscription checkout.",
+        ),
+        (
+            "https://api.razorpay.com/v1/subscriptions/",
+            "/v1/subscriptions/{subscription_id}/cancel",
+            "POST",
+            "Membership Billing",
+            "Cancel the member's Razorpay subscription.",
+        ),
+    ]
+    for raw_url, endpoint, method, module, purpose in routes:
+        hit = classify_external_url(raw_url)
+        if hit:
+            yield _provider_row(hit, endpoint, method, module, purpose, "backend/server.py")
+
+
+def _telegram_rows() -> Iterable[Dict[str, Any]]:
+    hit = classify_external_url("https://api.telegram.org/")
+    if hit:
+        yield _provider_row(
+            hit,
+            "/bot{token}/sendMessage",
+            "POST",
+            "Notifications",
+            "Deliver configured StrikLenz alerts to Telegram.",
+            "backend/notifier.py",
+        )
+
+
 def _kite_rows() -> Iterable[Dict[str, Any]]:
     """Read the installed Kite SDK route table, then retain only methods used here."""
     try:
@@ -116,11 +216,18 @@ def _kite_rows() -> Iterable[Dict[str, Any]]:
         return []
     uses = [
         ("market.instruments.all", "GET", "OI Pulse", "Load the instrument master to resolve option-chain tokens.", "backend/oi_service.py"),
+        ("market.instruments", "GET", "CAS Auto Trade", "Resolve eligible option contracts from the exchange instrument master.", "backend/cas_rule_expiry_automation/strike_resolver.py"),
         ("market.quote", "GET", "OI Pulse", "Fetch live OI, LTP and index quotes for the OI desk.", "backend/oi_service.py"),
+        ("market.historical", "GET", "CAS Auto Trade", "Read historical candles for CAS rule evaluation and backtests.", "backend/cas_rule_expiry_automation/kite_client.py"),
+        ("user.profile", "GET", "Broker Authentication", "Verify the connected Kite identity for its account-scoped session.", "backend/cas_rule_expiry_automation/kite_client.py"),
         ("portfolio.positions", "GET", "Positions", "Fetch the live broker book and P&L for Positions and its risk panels.", "backend/server.py"),
+        ("orders", "GET", "Positions / Order Execution", "Read the broker order book for fills, pending entries, and protective-stop reconciliation.", "backend/server.py"),
+        ("order.info", "GET", "Order Execution", "Read broker order history to reconcile protective and square-off orders.", "backend/order_execution_runtime.py"),
+        ("trades", "GET", "Positions / Admin Journal", "Read today's broker fills for Positions and journal reconciliation.", "backend/server.py"),
         ("api.token", "POST", "Broker Authentication", "Exchange the broker request token for the daily access token.", "backend/server.py"),
-        ("order.place", "POST", "CAS Auto Trade", "Place the configured CAS auto-trade order when that workflow is armed.", "backend/cas_rule_expiry_automation/kite_client.py"),
-        ("market.historical", "GET", "CAS Auto Trade", "Read historical candles for the CAS rule/backtest workflow.", "backend/cas_rule_expiry_automation/kite_client.py"),
+        ("api.token.invalidate", "DELETE", "Broker Authentication", "Invalidate a daily Kite access token when the account disconnects.", "backend/cas_rule_expiry_automation/kite_client.py"),
+        ("order.place", "POST", "CAS Auto Trade / Order Execution", "Place a configured CAS order or account-scoped protective/square-off order when explicitly armed.", "backend/cas_rule_expiry_automation/kite_client.py"),
+        ("order.cancel", "DELETE", "CAS Auto Trade / Order Execution", "Cancel a pending broker order after the workflow requests and verifies cancellation.", "backend/order_execution_runtime.py"),
     ]
     out = []
     for route_key, method, module, purpose, ref in uses:
@@ -131,7 +238,63 @@ def _kite_rows() -> Iterable[Dict[str, Any]]:
                 "auth": "App credentials", "host": "Broker API", "endpoint": endpoint,
                 "method": method, "module": module, "purpose": purpose, "code_references": [ref], "enabled": True,
             })
+    out.append(_provider_row(
+        {
+            "provider_id": "kite-connect",
+            "provider": "Broker API",
+            "category": "Broker / Market Data",
+            "auth": "App credentials",
+            "host": "ws.kite.trade",
+        },
+        "wss://ws.kite.trade",
+        "WS",
+        "OI Tracker / Order Execution",
+        "Stream live market ticks and account-scoped order updates; WebSocket frames are not part of HTTP telemetry.",
+        "backend/oi_tracker.py",
+    ))
     return out
+
+
+async def _configured_desk_llm_rows(db) -> List[Dict[str, Any]]:
+    """List the actual OpenAI-compatible route for built-in and custom providers."""
+    try:
+        from desk_llm import env_llm, list_providers
+
+        providers = await list_providers(db)
+        providers.append({**env_llm(), "name": "Environment Desk AI", "id": "env"})
+    except Exception:
+        return []
+
+    rows = []
+    for provider in providers:
+        base_url = str(provider.get("base_url") or "").strip().rstrip("/")
+        try:
+            parsed = urlparse(base_url)
+        except Exception:
+            continue
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in {"http", "https"} or not host:
+            continue
+        hit = classify_external_url(base_url)
+        if hit is None:
+            slug = re.sub(r"[^a-z0-9]+", "-", host).strip("-")[:48] or "provider"
+            hit = {
+                "provider_id": f"desk-llm-{slug}",
+                "provider": str(provider.get("name") or host)[:90],
+                "category": "AI",
+                "auth": "API key",
+                "host": host,
+            }
+        endpoint = f"{parsed.path.rstrip('/')}/chat/completions"
+        rows.append(_provider_row(
+            hit,
+            endpoint,
+            "POST",
+            "Desk AI",
+            "Generate the optional market briefing using the selected OpenAI-compatible provider.",
+            "backend/desk_guide.py",
+        ))
+    return rows
 
 
 async def _configured_market_intel_rows(db) -> List[Dict[str, Any]]:
@@ -148,7 +311,7 @@ async def _configured_market_intel_rows(db) -> List[Dict[str, Any]]:
         hit = classify_external_url(url)
         if not hit:
             parsed = urlparse(url)
-            host = (parsed.netloc or "").lower()
+            host = (parsed.hostname or "").lower()
             if not host:
                 continue
             slug = re.sub(r"[^a-z0-9]+", "-", host).strip("-")[:48]
@@ -191,7 +354,11 @@ async def _telemetry(db, rows: List[Dict[str, Any]]) -> Dict[tuple, Dict[str, An
         pipeline = [
             {"$match": {"ts": {"$gte": start}}},
             {"$group": {
-                "_id": {"provider_id": "$provider_id", "endpoint": "$endpoint"},
+                "_id": {
+                    "provider_id": "$provider_id",
+                    "endpoint": "$endpoint",
+                    "method": {"$ifNull": ["$method", "GET"]},
+                },
                 "requests_today": {"$sum": 1},
                 "errors_today": {"$sum": {"$cond": [{"$eq": ["$ok", False]}, 1, 0]}},
                 "latency_total": {"$sum": {"$ifNull": ["$latency_ms", 0]}},
@@ -202,7 +369,11 @@ async def _telemetry(db, rows: List[Dict[str, Any]]) -> Dict[tuple, Dict[str, An
         ]
         grouped = await telemetry.aggregate(pipeline).to_list(length=max(len(rows) * 2, 100))
         for item in grouped:
-            key = (item.get("_id", {}).get("provider_id"), item.get("_id", {}).get("endpoint"))
+            key = (
+                item.get("_id", {}).get("provider_id"),
+                item.get("_id", {}).get("endpoint"),
+                str(item.get("_id", {}).get("method") or "GET").upper(),
+            )
             count = int(item.get("requests_today") or 0)
             stats[key] = {
                 "requests_today": count,
@@ -216,7 +387,11 @@ async def _telemetry(db, rows: List[Dict[str, Any]]) -> Dict[tuple, Dict[str, An
         # Keep compatibility with lightweight test doubles and older Mongo clients.
         docs = await telemetry.find({"ts": {"$gte": start}}, {"_id": 0}).sort("ts", -1).to_list(length=20_000)
         for doc in docs:
-            key = (doc.get("provider_id"), doc.get("endpoint"))
+            key = (
+                doc.get("provider_id"),
+                doc.get("endpoint"),
+                str(doc.get("method") or "GET").upper(),
+            )
             entry = stats.setdefault(key, {
                 "requests_today": 0, "errors_today": 0, "latency_total": 0,
                 "last_request": None, "last_success": None, "last_error": None,
@@ -246,13 +421,21 @@ async def _telemetry(db, rows: List[Dict[str, Any]]) -> Dict[tuple, Dict[str, An
     except (AttributeError, TypeError):
         recent_docs = []
     for doc in recent_docs:
-        key = (doc.get("provider_id"), doc.get("endpoint"))
+        key = (
+            doc.get("provider_id"),
+            doc.get("endpoint"),
+            str(doc.get("method") or "GET").upper(),
+        )
         if len(recent[key]) < 12:
             recent[key].append(doc)
 
     out: Dict[tuple, Dict[str, Any]] = {}
     for row in rows:
-        key = (row["provider_id"], row["endpoint"])
+        key = (
+            row["provider_id"],
+            row["endpoint"],
+            str(row.get("method") or "GET").upper(),
+        )
         aggregate = stats.get(key)
         samples = recent.get(key, [])
         requests = int(aggregate.get("requests_today") or 0) if aggregate else 0
@@ -277,7 +460,14 @@ async def _telemetry(db, rows: List[Dict[str, Any]]) -> Dict[tuple, Dict[str, An
 
 
 async def build_registry(db) -> Dict[str, Any]:
-    rows = _merge_rows([*_source_rows(), *_kite_rows(), *(await _configured_market_intel_rows(db))])
+    rows = _merge_rows([
+        *_source_rows(),
+        *_server_api_rows(),
+        *_telegram_rows(),
+        *_kite_rows(),
+        *(await _configured_desk_llm_rows(db)),
+        *(await _configured_market_intel_rows(db)),
+    ])
     metrics = await _telemetry(db, rows)
     for row in rows:
         row.update(metrics.get((row["provider_id"], row["endpoint"], row["method"]), {

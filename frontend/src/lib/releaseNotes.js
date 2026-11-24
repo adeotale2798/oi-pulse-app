@@ -4,6 +4,212 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.20",
+    date: "2026-11-24",
+    user: [
+      "On phones, Events opens to the scrollable economic events and NSE holidays list instead of a compressed monthly calendar.",
+      "The month calendar and selected-day details remain available on tablets and desktop.",
+    ],
+    admin: [
+      "Phone Events browsing is list-first, with event/holiday filters and the past-record disclosure kept in the scrollable directory.",
+    ],
+  },
+  {
+    version: "24.19",
+    date: "2026-11-24",
+    user: [
+      "Kill Switch and Auto RM dialogs now fit phone screens and remain vertically scrollable; Admin tools are easier to use on phones and tablets.",
+      "The execution audit keeps its full order and trade evidence in readable cards on tablets, and the Admin audit shortcut is available in tablet tools.",
+    ],
+    admin: [
+      "Admin tools are viewport-bounded with larger tap targets. Audit cards include broker tags, raw Kite status, and trade-fill evidence.",
+    ],
+  },
+  {
+    version: "24.18",
+    date: "2026-11-24",
+    user: [
+      "Admin can review a read-only daily Kill Switch and Auto RM audit with broker order status, filled quantity, and pending quantity.",
+      "Ambiguous or missing broker matches remain explicitly unconfirmed instead of being presented as rejected.",
+    ],
+    admin: [
+      "The daily audit joins existing account-scoped execution records with the current-day Kite orderbook and trade book; it adds no audit-specific database writes.",
+      "The view is Admin-only and does not expose member or guest execution records.",
+    ],
+  },
+  {
+    version: "24.17",
+    date: "2026-11-24",
+    user: [
+      "Admin API Configuration now includes the app's runtime Google Sign-In, Razorpay, Telegram, broker, and Desk AI provider endpoints.",
+    ],
+    admin: [
+      "Corrected the inventory for runtime-assembled integrations and Kite SDK routes, separated telemetry by HTTP method, and ensured Telegram bot tokens are never exposed in endpoint paths.",
+      "Clarified that this page inventories outbound provider APIs; internal app routes, browser redirects, and WebSocket frames are outside its scope.",
+    ],
+  },
+  {
+    version: "24.16",
+    date: "2026-11-24",
+    user: [
+      "Order Execution now shows Kite WebSocket connectivity separately from broker reconciliation health, including the last successful reconciliation time.",
+      "Live remains unavailable until Admin records approved-account operational verification; account defaults remain OFF and Monitor-only.",
+    ],
+    admin: [
+      "Added an operator-readiness gate for credential, whitelist, postback, and reconnect checks, plus staged Admin-first / selective-Public rollout guidance.",
+      "Fault-injection tests uncovered and fixed duplicate Kill Switch square-off retries after ambiguous acknowledgements and Auto RM selecting a replaced, cancelled stop over its active replacement.",
+    ],
+  },
+  {
+    version: "24.15",
+    date: "2026-11-24",
+    user: [
+      "Order Execution's automated test suite now simulates broker connection, Live Kill Switch actions, Auto RM stops, monitor-only mode, and reconnection without sending real orders.",
+      "Failed broker reconciliation now reports a degraded state instead of appearing stuck in progress.",
+    ],
+    admin: [
+      "Added reusable fake Kite/KiteTicker end-to-end fixtures and coverage for live gating, order idempotency, stream recovery, and broker read failures.",
+    ],
+  },
+  {
+    version: "24.14",
+    date: "2026-11-24",
+    user: [
+      "Past events and holidays stays visible below the Browse list, even while you scroll upcoming records.",
+      "When expanded, past records appear inside the same scrollable list.",
+    ],
+    admin: [
+      "The past-record disclosure is fixed outside the scroll viewport while its expanded content remains within it.",
+    ],
+  },
+  {
+    version: "24.13",
+    date: "2026-11-24",
+    user: [
+      "Holiday and Special markers now stack in narrow calendar tiles, so neither is clipped on dates such as November 8.",
+    ],
+    admin: [
+      "Calendar status tags now use a consistent stacked layout to prevent responsive overflow.",
+    ],
+  },
+  {
+    version: "24.12",
+    date: "2026-11-24",
+    user: [
+      "The Events calendar has a clearer month header, event and holiday counts, larger date numbers, and more readable date markers.",
+      "Use the Today button to return to the current month and date.",
+    ],
+    admin: [
+      "Improved calendar hierarchy and responsive scanning while preserving event impact colors, holiday indicators, and in-panel scrolling.",
+    ],
+  },
+  {
+    version: "24.11",
+    date: "2026-11-24",
+    user: [
+      "Calendar dates now show a Holiday and/or Event marker in the top-right corner, including dates with both.",
+      "The Browse list has a bounded height and scrolls inside its panel.",
+    ],
+    admin: [
+      "The Events calendar marks holiday and economic-event dates directly and keeps directory scrolling within the viewport.",
+    ],
+  },
+  {
+    version: "24.10",
+    date: "2026-11-24",
+    user: [
+      "The Events calendar now fits the available screen height without clipping event names. The selected date's complete details stay above Browse.",
+      "Only the Browse economic events and NSE holidays list scrolls; selected event cards are easier to read on narrow screens.",
+    ],
+    admin: [
+      "The Events tab fills its dashboard panel, while calendar cells scale with viewport height and the directory owns the scroll area.",
+    ],
+  },
+  {
+    version: "24.09",
+    date: "2026-11-24",
+    user: [
+      "The Events tab now keeps the selected date above the Browse panel and scrolls the event list inside that panel instead of scrolling the whole dashboard page.",
+      "Removed the duplicate broker-account badge from the Order Execution header.",
+    ],
+    admin: [
+      "The Events directory uses the remaining dashboard height for its internally scrollable records while calendar and selected-date details stay visible.",
+    ],
+  },
+  {
+    version: "24.08",
+    date: "2026-11-24",
+    user: [
+      "The Order Execution header now shows your broker account ID and keeps each feature's next step behind a compact info icon.",
+      "Kill Switch and Auto RM guidance is specific to that feature's account status and behavior.",
+    ],
+    admin: [
+      "The authenticated status API returns only the broker account ID resolved for the current caller.",
+    ],
+  },
+  {
+    version: "24.07",
+    date: "2026-11-24",
+    user: [
+      "The Events directory no longer has its own scrollbar; upcoming records remain visible while past history is tucked under an expandable section.",
+      "Calendar tiles are more compact on phones. NSE holidays are yellow, and today's date has a filled blue highlight.",
+    ],
+    admin: [
+      "The event directory now keeps historical records in a keyboard-accessible collapsed section and uses responsive page flow instead of a nested scrolling list.",
+    ],
+  },
+  {
+    version: "24.06",
+    date: "2026-11-24",
+    user: [
+      "Order Execution now shows the last broker reconciliation and warns when account monitoring is stale.",
+      "Fictional previews explain partial-fill handling, manual stop cancellation, and end-of-day boundaries without sending broker orders.",
+    ],
+    admin: [
+      "A server-enforced Public rollout switch can expose all current execution features at once; per-feature controls remain available for selective rollout.",
+      "The platform Live circuit breaker blocks new Live actions but does not cancel broker orders already placed. Existing Public access is preserved when older policies are upgraded.",
+    ],
+  },
+  {
+    version: "24.05",
+    date: "2026-11-24",
+    user: [
+      "Order Execution now shows the next setup action and provides fictional Kill Switch and Auto RM previews without sending broker orders.",
+      "Auto RM shows pending SELL quantity separately from confirmed short positions, and displays each protective stop's price and broker order ID.",
+      "If you cancel a protective stop manually, Auto RM pauses that position until you explicitly resume it; scale-ins use the broker-reconciled average price and quantity.",
+    ],
+    admin: [
+      "Order Execution policy is grouped by access, defaults/limits, and Live readiness, with advanced policy collapsed and sticky Save / Reset defaults controls.",
+      "New accounts remain OFF and Monitor-only; resetting policy defaults does not overwrite existing user preferences.",
+    ],
+  },
+  {
+    version: "24.04",
+    date: "2026-11-24",
+    user: [
+      "When Admin enables Order Execution for Public, open your account-scoped Kill Switch and Auto RM controls from your profile menu.",
+      "Monitor-only and Live modes now explain whether they can place broker orders; Kite IP-whitelist and optional postback setup details are shown in the account dialog.",
+      "The login market preview now clearly degrades when no OI snapshot is available, without blocking sign-in.",
+    ],
+    admin: [
+      "Order Execution policy controls load independently of the slower egress-IP lookup, and local-only postback URLs are clearly flagged.",
+      "Public execution settings remain scoped to each authenticated user and connected broker account.",
+    ],
+  },
+  {
+    version: "23.08",
+    date: "2026-11-24",
+    user: [
+      "The Events calendar and filterable economic-events / NSE-holiday directory now sit side by side on wide screens and stack on phones.",
+      "Upcoming events are listed first, followed by recent history.",
+      "OI Change shows how many strike rows are actually present in the selected range.",
+    ],
+    admin: [
+      "Calendar records are ordered by upcoming date, then most-recent past date.",
+      "The displayed OI Change strike count reflects rows returned by the current snapshot.",
+    ],
+  },
+  {
     version: "23.07",
     date: "2026-11-23",
     user: [

@@ -235,7 +235,7 @@ turns it back on.
 | GET | `/admin/indices` `/search` `/inspect` | Admin: registry + Kite discovery |
 | POST | `/admin/indices/sync` `{name}/enable` `{name}/disable` | Admin: dump refresh + toggle (keeps history) |
 | GET | `/settings` / POST `/settings` | Admin desk settings (enabled indices, weekday dashboard defaults, lot sizes, suggestion visibility, alert windows, market close, trade-cycle persistence, etc.) |
-| GET | `/public/login-preview/oi` | Public login preview: current NIFTY OI at a limited set of nearby strikes; no history |
+| GET | `/public/login-preview/oi` | Public login preview: current NIFTY OI at a limited set of nearby strikes; no history. Returns `available: false` with an empty strike list when no snapshot exists; storage failures remain 503. |
 | GET | `/oi/{index}` | Latest snapshot (desk user; page visibility and plan entitlement enforced) |
 | GET | `/oi/{index}/change` | Current vs N-minutes-ago + multi-window deltas (desk user; page visibility and plan entitlement enforced) |
 | GET | `/history/{index}` | Snapshot timeline for Replay (desk user; page visibility and plan entitlement enforced) |
@@ -305,7 +305,14 @@ Spot and straddle WS endpoints (see `frontend/src/lib/spotWs.js`, `straddleWs.js
 | **yfinance** (optional paths) | Auxiliary market data where configured |
 | **Google Fonts** | Inter in `index.html` (only browser third-party on the desk) |
 
-Admin → API Configuration's **Called today** metric counts integrations with telemetry-recorded requests since local midnight. Source-discovered providers remain listed even when not configured or used; the metric does not predict future calls.
+Admin → API Configuration is an inventory of outbound third-party provider
+endpoints, not a catalog of this app's internal `/api` routes. It includes
+source-discovered integrations, configured Market Intel and Desk AI providers,
+and explicit entries for runtime-assembled OAuth, Razorpay, Telegram, and Kite
+SDK routes. **Called today** counts backend HTTP telemetry since local midnight;
+browser redirects and WebSocket frames are not counted. Source-discovered
+providers remain listed even when not configured or used, so this metric does
+not predict future calls.
 
 The browser talks only to **this origin** (`/api`, `/ws`). Production is **https://striklenz.com**. Failed calls to `https://striklenz.com/api/...` **are this app** behind Cloudflare when origin is slow (520/524). `aaisnamkeen.com` is a retired host — Kite redirects must not land there. `sc.ecombullet.com` is **not** in this repo. In the broker app console, set its redirect URL to the exact value returned by `/api/kite/user/login-url` (production: `https://striklenz.com/api/kite/user/callback`). That backend callback redirects to `/kite-callback`, where the one-time token is exchanged and the account's encrypted session is stored.
 

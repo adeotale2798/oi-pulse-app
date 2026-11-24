@@ -3108,8 +3108,13 @@ export default function Dashboard({ demoMode = false }) {
             <div className="relative w-full flex-1 min-h-0">
             <PanelGroup direction="horizontal" autoSaveId="oi-pulse-split" className="w-full h-full min-h-0">
               <Panel defaultSize={showRightPanel ? 72 : 100} minSize={50} className={`${flash ? "alert-flash" : ""} min-h-0 overflow-hidden`}>
+                {/* Events keeps the dashboard viewport fixed; its directory owns the scroll area. */}
                 <div
-                  className="h-full min-h-0 overflow-y-auto overscroll-y-auto md:overscroll-contain space-y-3 sm:space-y-4 px-2 sm:px-0 pr-2"
+                  className={`h-full min-h-0 space-y-3 sm:space-y-4 px-2 sm:px-0 pr-2 ${
+                    activeTab === "holidays"
+                      ? "flex flex-col overflow-hidden"
+                      : "overflow-y-auto overscroll-y-auto md:overscroll-contain"
+                  }`}
                   style={{ WebkitOverflowScrolling: "touch" }}
                   onScroll={(e) => {
                     if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) return;
@@ -3337,7 +3342,9 @@ export default function Dashboard({ demoMode = false }) {
                           <span>PCR <b className={Number(current.pcr) >= 1 ? "text-emerald-800" : "text-rose-800"}>{Number(current.pcr).toFixed(2)}</b></span>
                         )}
                         {typeof strikesAround === "number" && (
-                          <span className="text-slate-600 hidden sm:inline">showing ±{strikesAround} strikes</span>
+                          <span className="text-slate-600">
+                            ±{strikesAround} · {filteredCurrent?.strikes?.length || 0} strikes shown
+                          </span>
                         )}
                         <Popover>
                           <PopoverTrigger asChild>
@@ -3757,7 +3764,7 @@ export default function Dashboard({ demoMode = false }) {
                   )}
 
                   {(tabOn("holidays")) && (
-                    <TabsContent value="holidays" className="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                    <TabsContent value="holidays" className="mt-0 h-full min-h-0 flex flex-1 flex-col overflow-hidden">
                     <HolidaysTab />
                   </TabsContent>
                   )}

@@ -35,6 +35,23 @@ for (let s = 23850; s <= 25350; s += 50) chain.push(s);
 }
 
 {
+  const fullChain = Array.from({ length: 51 }, (_, index) => 23300 + index * 50);
+  const win20 = atmWindow(fullChain, 24550, 20);
+  const visible20 = filterByStrikeRange(fullChain, win20.min, win20.max);
+  assert.equal(visible20.length, 41);
+  assert.equal(visible20[0], 23550);
+  assert.equal(visible20[20], 24550);
+  assert.equal(visible20[40], 25550);
+
+  const win25 = atmWindow(fullChain, 24550, 25);
+  const visible25 = filterByStrikeRange(fullChain, win25.min, win25.max);
+  assert.equal(visible25.length, 51);
+  assert.equal(visible25[0], 23300);
+  assert.equal(visible25[25], 24550);
+  assert.equal(visible25[50], 25800);
+}
+
+{
   const sensex = [];
   for (let s = 73000; s <= 76000; s += 100) sensex.push(s);
   const a = atmWindow(sensex, 74100, 10);

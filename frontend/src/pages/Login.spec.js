@@ -277,6 +277,25 @@ describe("Login and signup account card", () => {
     expect(preview.dataset.oiTimestamp).toBe("2026-10-28T09:30:00+05:30");
   });
 
+  it("keeps the login form usable when the public OI preview has no snapshot", async () => {
+    await renderWithAuthState(
+      false,
+      true,
+      false,
+      { is_market_open: false },
+      {
+        index: "NIFTY",
+        current: { index: "NIFTY", strikes: [] },
+        previous: null,
+        available: false,
+        data_status: { is_live: false, label: "OFFLINE" },
+      },
+    );
+
+    expect(container.querySelector("[data-testid='login-market-preview']").dataset.status).toBe("unavailable");
+    expect(container.querySelector("#login-password")).not.toBeNull();
+  });
+
   it("persists the returned Google member session and opens the dashboard", async () => {
     window.sessionStorage.setItem("oi_google_oauth_state", "expected-state");
     window.history.replaceState({}, "", "/login?code=google-code&state=expected-state");
