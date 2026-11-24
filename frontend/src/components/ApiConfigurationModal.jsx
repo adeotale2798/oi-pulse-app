@@ -138,7 +138,7 @@ export default function ApiConfigurationModal({ open, onOpenChange }) {
       <DialogContent className="max-w-[min(94vw,78rem)] w-[94vw] h-[min(90dvh,56rem)] max-h-[90dvh] overflow-hidden flex flex-col rounded-xl max-md:w-screen max-md:max-w-none max-md:h-[100dvh] max-md:max-h-[100dvh] max-md:rounded-none max-md:p-3 max-md:pt-[calc(env(safe-area-inset-top)+0.75rem)]" data-testid="api-configuration-modal">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">API Config &amp; Stack<AdminDialogNavigation /></DialogTitle>
-          <DialogDescription>Explore configured API activity or review the technologies used to build this app.</DialogDescription>
+          <DialogDescription>Explore outbound provider APIs or review the technologies used to build this app. Internal app routes are documented separately.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="API configuration and technology stack">
           <button
@@ -220,7 +220,7 @@ export default function ApiConfigurationModal({ open, onOpenChange }) {
           </>
         ) : (
           <>
-            <p className="text-xs text-slate-500">Tracked providers are discovered from source. “Called today” counts providers with telemetry-recorded requests since local midnight; it does not indicate configuration or future availability.</p>
+            <p className="text-xs text-slate-500">This inventory covers outbound provider APIs discovered from server source or Admin configuration; it does not list the app's internal /api routes. “Called today” counts backend HTTP telemetry since local midnight, not browser redirects or WebSocket frames, and does not indicate configuration or future availability.</p>
             <button type="button" className="flex w-full items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-slate-700 md:hidden" onClick={() => setMobileMetricsOpen((open) => !open)} aria-expanded={mobileMetricsOpen}>Summary <ChevronDown className={`h-4 w-4 transition-transform ${mobileMetricsOpen ? "rotate-180" : ""}`} /></button>
             <div className={`${mobileMetricsOpen ? "grid" : "hidden"} md:grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-px overflow-hidden rounded-md border border-slate-200 bg-slate-200`}>{[["Tracked providers", summary.providers], ["Endpoints", summary.endpoints], ["Modules", summary.modules], ["Called today", summary.active], ["Healthy", summary.healthy], ["Warning", summary.warning], ["Errors today", summary.errors_today], ["Avg latency", fmtLatency(summary.avg_latency_ms)]].map(([label, value]) => <div key={label} className="bg-white px-2 py-2"><div className="text-[9px] uppercase tracking-wide text-slate-400">{label}</div><div className="mt-0.5 font-mono-data text-sm font-bold text-slate-800">{value ?? "—"}</div></div>)}</div>
             <button type="button" className="flex w-full items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-slate-700 md:hidden" onClick={() => setMobileControlsOpen((open) => !open)} aria-expanded={mobileControlsOpen}>Search and filters <ChevronDown className={`h-4 w-4 transition-transform ${mobileControlsOpen ? "rotate-180" : ""}`} /></button>

@@ -19,6 +19,7 @@ jest.mock("@/lib/holidays", () => ({
     { date: "2025-10-02", name: "Gandhi Jayanti" },
     { date: "2026-10-20", name: "Dussehra" },
     { date: "2026-10-15", name: "Muhurat Trading", session: "muhurat" },
+    { date: "2026-11-08", name: "Diwali Laxmi Puja", session: "muhurat" },
     { date: "2026-11-12", name: "Special market closure" },
   ],
   todayIST: () => "2026-10-09",
@@ -50,37 +51,62 @@ describe("Events monthly calendar", () => {
     });
 
     expect(container.querySelector('[data-testid="events-calendar-month"]').textContent).toBe("October 2026");
+    expect(container.querySelector('[data-testid="events-month-economic-count"]').textContent).toBe("7");
+    expect(container.querySelector('[data-testid="events-month-holiday-count"]').textContent).toBe("2");
+    expect(container.querySelector('[data-testid="events-month-today"]').textContent).toBe("Today");
     expect(container.querySelector('[data-testid="events-calendar-day-2026-10-20"]').getAttribute("aria-label"))
       .toContain("NSE holiday");
     expect(container.querySelector('[data-testid="events-calendar-day-2026-10-20"]').className)
-      .toContain("bg-indigo-50");
+      .toContain("bg-amber-50");
     expect(container.querySelector('[data-testid="events-calendar-day-2026-10-20"]').className)
       .not.toContain("bg-emerald");
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-10-20-holiday"]').textContent)
+      .toBe("Holiday");
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-10-20-event"]'))
+      .toBeNull();
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-10-08-event"]').textContent)
+      .toBe("Event");
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-10-08-holiday"]'))
+      .toBeNull();
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-10-15-holiday"]').textContent)
+      .toBe("Holiday");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-09"]').className)
+      .toContain("bg-sky-100");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-09"]').getAttribute("aria-current"))
+      .toBe("date");
     expect(container.querySelector('[data-testid="events-calendar-day-2026-10-08"]').className)
       .toContain("bg-rose-100");
-    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-08"]').textContent)
-      .toContain("CRIT");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-08"]').getAttribute("aria-label"))
+      .toContain("Critical impact");
     expect(container.querySelector('[data-testid="events-calendar-day-2026-10-21"]').className)
       .toContain("bg-amber-50");
-    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-21"]').textContent)
-      .toContain("MED");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-21"]').getAttribute("aria-label"))
+      .toContain("Medium impact");
     expect(container.querySelector('[data-testid="events-calendar-day-2026-10-22"]').className)
       .toContain("bg-slate-50");
-    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-22"]').textContent)
-      .toContain("LOW");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-22"]').getAttribute("aria-label"))
+      .toContain("Low impact");
     expect(container.querySelector('[data-testid="events-calendar-day-2026-10-15"]').className)
       .toContain("bg-sky-50");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-15"]').querySelector(".bg-amber-200"))
+      .toBeNull();
 
     await act(async () => {
       container.querySelector('[data-testid="events-calendar-day-2026-10-20"]').click();
     });
-    expect(container.querySelector('[data-testid="calendar-day-details"]').textContent).toContain("Dussehra");
+    const selectedDetails = container.querySelector('[data-testid="calendar-day-details"]');
+    expect(selectedDetails.textContent).toContain("Dussehra");
+    expect(selectedDetails.querySelector('[data-testid="calendar-selected-event"]').className)
+      .toContain("flex-col");
+    expect(selectedDetails.querySelector("ul").className).not.toContain("sm:grid-cols-2");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-20"]').textContent)
+      .toContain("Dussehra");
 
     await act(async () => {
       container.querySelector('[data-testid="events-calendar-day-2026-10-08"]').click();
     });
     expect(container.querySelector('[data-testid="events-calendar-day-2026-10-08"]').getAttribute("aria-label"))
-      .toContain("economic event");
+      .toContain("Critical impact");
     expect(container.querySelector('[data-testid="calendar-day-details"]').textContent).toContain("RBI MPC Decision");
   });
 
@@ -99,11 +125,25 @@ describe("Events monthly calendar", () => {
     await act(async () => {
       container.querySelector('[data-testid="events-month-next"]').click();
     });
+    const diwaliDate = container.querySelector('[data-testid="events-calendar-day-2026-11-08"]');
+    expect(diwaliDate.getAttribute("data-holiday")).toBe("true");
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-11-08-holiday"]').textContent)
+      .toBe("Holiday");
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-11-08-special"]').textContent)
+      .toBe("Special");
+    const diwaliIndicators = container.querySelector('[data-testid="calendar-indicator-2026-11-08-special"]').parentElement;
+    expect(diwaliIndicators.className).toContain("flex-col");
+    expect(diwaliIndicators.className).not.toContain("sm:flex-row");
+
     const overlapDate = container.querySelector('[data-testid="events-calendar-day-2026-11-12"]');
     expect(overlapDate.getAttribute("data-holiday")).toBe("true");
     expect(overlapDate.getAttribute("data-economic-event")).toBe("true");
-    expect(overlapDate.textContent).toContain("Special market closure");
-    expect(overlapDate.textContent).toContain("India CPI Inflation");
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-11-12-holiday"]').textContent)
+      .toBe("Holiday");
+    expect(container.querySelector('[data-testid="calendar-indicator-2026-11-12-event"]').textContent)
+      .toBe("Event");
+    expect(overlapDate.getAttribute("aria-label")).toContain("Special market closure");
+    expect(overlapDate.getAttribute("aria-label")).toContain("India CPI Inflation");
   });
 
   it("navigates months and keeps the selected-day details in the new month", async () => {
@@ -118,26 +158,75 @@ describe("Events monthly calendar", () => {
     expect(container.querySelector('[data-testid="events-calendar-month"]').textContent).toBe("November 2026");
     expect(container.querySelector('[data-testid="events-calendar-day-2026-11-06"]').className)
       .toContain("bg-orange-50");
-    expect(container.querySelector('[data-testid="events-calendar-day-2026-11-06"]').textContent)
-      .toContain("HIGH");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-11-06"]').getAttribute("aria-label"))
+      .toContain("High impact");
 
     await act(async () => {
       container.querySelector('[data-testid="events-calendar-day-2026-11-06"]').click();
     });
     expect(container.querySelector('[data-testid="calendar-day-details"]').textContent)
       .toContain("US Non-Farm Payrolls");
+
+    await act(async () => {
+      container.querySelector('[data-testid="events-month-today"]').click();
+    });
+    expect(container.querySelector('[data-testid="events-calendar-month"]').textContent).toBe("October 2026");
+    expect(container.querySelector('[data-testid="events-calendar-day-2026-10-09"]').getAttribute("aria-pressed"))
+      .toBe("true");
   });
 
-  it("includes past holidays in the bottom directory and filters by category", async () => {
+  it("shows a visible side directory with upcoming-first events and category filters", async () => {
     await act(async () => {
       root.render(<HolidaysTab />);
       await Promise.resolve();
     });
 
+    const layout = container.querySelector('[data-testid="events-calendar-layout"]');
+    expect(layout.className).toContain("md:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]");
+    expect(container.querySelector('[data-testid="holidays-tab"]').className).toContain("h-full");
+    const rightColumn = layout.querySelector('[data-testid="events-directory-column"]');
+    const selectedDate = rightColumn.querySelector('[data-testid="calendar-day-details"]');
+    const directory = container.querySelector('[data-testid="events-directory"]');
+    expect(directory.tagName).toBe("SECTION");
+    expect(selectedDate.compareDocumentPosition(directory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(directory.querySelector('[data-testid="events-directory-list"]')).not.toBeNull();
+    const scrollRegion = directory.querySelector('[data-testid="events-directory-scroll"]');
+    expect(scrollRegion.className)
+      .toContain("min-h-0 flex-1 overflow-y-auto");
+    expect(scrollRegion.style.maxHeight).toBe("min(34rem, 45vh)");
+    const pastDisclosure = directory.querySelector('[data-testid="events-directory-past-toggle"]');
+    expect(pastDisclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(scrollRegion.contains(pastDisclosure)).toBe(false);
+    expect(scrollRegion.querySelector('[data-testid="events-directory-past-list"]')).toBeNull();
+    expect(pastDisclosure.textContent)
+      .toContain("Past events and holidays");
+    expect(directory.querySelector('[data-testid="events-directory-list"]').className)
+      .not.toMatch(/overflow|max-h/);
+    expect(directory.querySelector('[aria-label="Upcoming events and holidays"]').className)
+      .not.toMatch(/overflow|max-h/);
+    await act(async () => {
+      pastDisclosure.click();
+    });
+    expect(pastDisclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(scrollRegion.contains(scrollRegion.querySelector('[data-testid="events-directory-past-list"]')))
+      .toBe(true);
+
+    const directoryDates = Array.from(
+      directory.querySelectorAll('[data-testid="events-directory-item"]'),
+      (item) => item.getAttribute("data-date"),
+    );
+    expect(directoryDates[0] >= "2026-10-09").toBe(true);
+    expect(directoryDates[directoryDates.length - 1] < "2026-10-09").toBe(true);
+
     expect(container.querySelector('[data-testid="events-directory-item"][data-date="2025-10-02"]'))
       .not.toBeNull();
-    expect(container.querySelector('[data-testid="events-directory-item"][data-kind="holiday"]')
-      .textContent).toContain("NSE holiday");
+    const holidayLabels = Array.from(
+      container.querySelectorAll('[data-testid="events-directory-item"][data-kind="holiday"]'),
+      (item) => item.textContent,
+    );
+    expect(holidayLabels.some((label) => label.includes("NSE holiday"))).toBe(true);
+    expect(directory.querySelector('[data-testid="events-directory-item"][data-kind="holiday"][data-date="2026-10-20"]').className)
+      .toContain("bg-amber-50/40");
 
     const filter = container.querySelector('[data-testid="events-directory-filter"]');
     await act(async () => {
@@ -151,5 +240,28 @@ describe("Events monthly calendar", () => {
       .toBeNull();
     expect(container.querySelector('[data-testid="events-directory-item"][data-kind="economic"]'))
       .not.toBeNull();
+  });
+
+  it("uses the events and holidays list as the phone view and keeps the calendar for tablets", async () => {
+    await act(async () => {
+      root.render(<HolidaysTab />);
+      await Promise.resolve();
+    });
+
+    const calendar = container.querySelector('[data-testid="events-calendar-panel"]');
+    const selectedDay = container.querySelector('[data-testid="calendar-day-details"]');
+    const directory = container.querySelector('[data-testid="events-directory"]');
+
+    expect(calendar.className).toContain("hidden");
+    expect(calendar.className).toContain("md:block");
+    expect(selectedDay.className).toContain("hidden");
+    expect(selectedDay.className).toContain("md:block");
+    expect(directory.className).not.toContain("hidden");
+    expect(container.querySelector('[data-testid="events-directory-summary"]').textContent)
+      .toBe("Economic events & NSE holidays");
+    expect(container.querySelector('[data-testid="events-directory-filter"]').getAttribute("aria-label"))
+      .toBe("Filter events and holidays");
+    expect(container.querySelector('[data-testid="events-directory-scroll"]').className)
+      .toContain("overflow-y-auto");
   });
 });

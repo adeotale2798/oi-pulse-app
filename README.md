@@ -20,6 +20,7 @@ The publisher's broker session polls the option chain on a cadence you set (15 /
 | **Strike Table** | Compact CE/PE grid with optional gamma / institution chips |
 | **Sell Candidates** | Internal Admin-only analysis; never shown to guests or paid members |
 | **Build-up** | Fresh OI adding vs covering |
+| **Order Execution** | Account-scoped Kill Switch and Auto RM controls; monitor-only by default, with live orders behind server/Admin safety gates and an Admin-only daily broker audit |
 | **Market Intelligence** | News with a simple index risk, tentative direction, and main headline first; shows today's NSE-scheduled constituent results with a precise result-news found / not found match |
 | **Positions** | Live F&O and MCX broker book (admin publisher session, or guest’s own broker); the P&L journal follows the MCX session even when MCX OI polling is disabled |
 | **Alerts / Activity** | Server reversal alerts + session tape; newly arriving high-impact Market Intel stories also show an in-app alert and, when enabled, a browser notification while the desk is in the background |

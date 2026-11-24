@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import BigClock from "@/components/BigClock";
 import GiftSessionsModal from "@/components/GiftSessionsModal";
-import { KeyRound, Bell, BellOff, Settings2, Download, Moon, Sun, PanelLeftClose, PanelLeftOpen, Volume2, Send, Database, UploadCloud, SlidersHorizontal, Shield, UserCheck, UserRound, LogOut, X, BookOpen, Sparkles, Layers, ScrollText, Newspaper, Globe2, ServerCog } from "lucide-react";
+import { KeyRound, Bell, BellOff, Settings2, Download, Moon, Sun, PanelLeftClose, PanelLeftOpen, Volume2, Send, Database, UploadCloud, SlidersHorizontal, Shield, UserCheck, UserRound, LogOut, X, BookOpen, Sparkles, Layers, ScrollText, Newspaper, Globe2, ServerCog, ClipboardList } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import DeskAiConfigMenu from "@/components/DeskAiConfigMenu";
@@ -18,6 +18,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import TickerStrip from "@/components/TickerStrip";
 import AdminControls from "@/components/AdminControls";
+import OrderExecutionControls from "@/components/OrderExecutionControls";
 import BrandMark from "@/components/BrandMark";
 import BrandLiveClock from "@/components/BrandLiveClock";
 import { api, fetchExtras, subscribeExtras, unsubscribeExtras, logoutGuest, clearAdminAuth } from "@/lib/api";
@@ -319,6 +320,11 @@ export default function Header({
             <UserRound className="h-4 w-4" />
             Account &amp; plan
           </DropdownMenuItem>
+          {/* Keep public execution controls in the profile menu so they don't widen the shared header. */}
+          <DropdownMenuSeparator />
+          <div className="px-2 py-1" data-testid="member-order-execution-controls">
+            <OrderExecutionControls stacked />
+          </div>
           <DropdownMenuItem
             data-testid="member-feedback"
             onSelect={() => window.location.assign("/account/feedback")}
@@ -357,6 +363,10 @@ export default function Header({
             <span className="block truncate text-sm">{guestName} · Guest</span>
             <span className="mt-1 block text-[10px] font-normal text-slate-500">Guest access ends at 6:00 AM</span>
           </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <div className="px-2 py-1" data-testid="guest-order-execution-controls">
+            <OrderExecutionControls stacked />
+          </div>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             data-testid={mobile ? "guest-feedback-mobile" : "guest-feedback"}
@@ -786,9 +796,9 @@ export default function Header({
       {isAdmin && mobileToolsOpen && (
         <div
           data-testid="mobile-admin-tools"
-          className="relative z-[101] md:hidden grid grid-cols-3 gap-1 border-b border-emerald-200 bg-white px-1.5 pb-2 pt-1.5 shadow-lg ring-1 ring-emerald-700/15 dark:border-emerald-800 dark:bg-slate-900 [&>button]:!min-h-9 [&>button]:w-full [&>button]:min-w-0 [&>button]:justify-center [&>button]:overflow-hidden [&>button]:whitespace-nowrap [&>button]:px-0.5 [&>button]:text-[8px] [&>button>svg]:shrink-0 [&>button>svg]:mr-0.5"
+          className="relative z-[101] grid max-h-[calc(100dvh-5rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain border-b border-emerald-200 bg-white px-1.5 pb-2 pt-1.5 shadow-lg ring-1 ring-emerald-700/15 dark:border-emerald-800 dark:bg-slate-900 sm:grid-cols-3 md:hidden [&>button]:!min-h-11 [&>button]:w-full [&>button]:min-w-0 [&>button]:justify-center [&>button]:overflow-hidden [&>button]:whitespace-normal [&>button]:px-1 [&>button]:text-[10px] [&>button>svg]:shrink-0 [&>button>svg]:mr-0.5"
         >
-          <div className="col-span-3 flex w-full items-center justify-between gap-2 px-0.5">
+          <div className="col-span-full flex w-full items-center justify-between gap-2 px-0.5">
             <div className="text-[10px] uppercase tracking-widest text-slate-500 font-semibold">
               Admin Settings
             </div>
@@ -896,6 +906,16 @@ export default function Header({
             <ServerCog className="w-4 h-4 mr-1.5" />
             API
           </Button>
+          <Button
+            data-testid="btn-mobile-execution-audit"
+            variant="outline"
+            size="sm"
+            className="rounded-sm min-h-11"
+            onClick={() => window.location.assign("/admin/order-execution-audit")}
+          >
+            <ClipboardList className="w-4 h-4 mr-1.5" />
+            Exec audit
+          </Button>
           {showAlertSounds && (
             <Button data-testid="btn-mobile-sounds" variant="outline" size="sm" className="rounded-sm min-h-11" onClick={onOpenSounds}>
               <Volume2 className="w-4 h-4 mr-1.5" />
@@ -906,7 +926,7 @@ export default function Header({
             <Download className="w-4 h-4 mr-1.5" />
             CSV
           </Button>
-          <div className="col-span-3 w-full">
+          <div className="col-span-full w-full">
             <AdminControls
               variant="panel"
               assumedAdmin={isAdmin}
@@ -1222,6 +1242,17 @@ export default function Header({
                   API Config &amp; Stack
                 </DropdownMenuItem>
                 <DropdownMenuItem
+                  data-testid="menu-open-execution-audit"
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    setAdminMenuOpen(false);
+                    window.location.assign("/admin/order-execution-audit");
+                  }}
+                >
+                  <ClipboardList className="w-4 h-4" />
+                  Daily execution audit
+                </DropdownMenuItem>
+                <DropdownMenuItem
                   data-testid="menu-open-settings"
                   onSelect={(e) => {
                     e.preventDefault();
@@ -1383,9 +1414,9 @@ export default function Header({
       {isAdmin && mobileToolsOpen && (
         <div
           data-testid="tablet-admin-tools"
-          className="relative z-[50] hidden grid-cols-3 gap-2.5 border-t border-emerald-200 bg-white px-3 pb-3 pt-2 shadow-lg ring-1 ring-emerald-700/15 dark:border-emerald-800 dark:bg-slate-900 md:grid [&>button]:w-full [&>button]:min-w-0 [&>button]:justify-center [&>button]:text-[11px]"
+          className="relative z-[50] hidden max-h-[calc(100dvh-5rem)] grid-cols-3 gap-2.5 overflow-y-auto overscroll-contain border-t border-emerald-200 bg-white px-3 pb-3 pt-2 shadow-lg ring-1 ring-emerald-700/15 dark:border-emerald-800 dark:bg-slate-900 md:grid [&>button]:!min-h-11 [&>button]:w-full [&>button]:min-w-0 [&>button]:justify-center [&>button]:text-[11px]"
         >
-          <div className="col-span-3 w-full px-0.5 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+          <div className="col-span-full w-full px-0.5 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
             Admin Settings
           </div>
           <AdminToggleTile
@@ -1481,6 +1512,16 @@ export default function Header({
           <Button data-testid="btn-tablet-api-configuration" variant="outline" size="sm" className="rounded-sm" onClick={() => openAdminSheet(onOpenApiConfiguration)}>
             <ServerCog className="w-4 h-4 mr-1.5" />
             API Config &amp; Stack
+          </Button>
+          <Button
+            data-testid="btn-tablet-execution-audit"
+            variant="outline"
+            size="sm"
+            className="rounded-sm"
+            onClick={() => window.location.assign("/admin/order-execution-audit")}
+          >
+            <ClipboardList className="w-4 h-4 mr-1.5" />
+            Execution audit
           </Button>
           {showAlertSounds && (
             <Button data-testid="btn-tablet-sounds" variant="outline" size="sm" className="rounded-sm" onClick={onOpenSounds}>

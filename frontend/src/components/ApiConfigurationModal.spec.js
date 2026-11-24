@@ -81,7 +81,8 @@ describe("ApiConfigurationModal", () => {
     expect(stackTile.getAttribute("aria-pressed")).toBe("true");
 
     await act(async () => apiTile.click());
-    expect(container.textContent).toContain("Tracked providers are discovered from source.");
+    expect(container.textContent).toContain("This inventory covers outbound provider APIs");
+    expect(container.textContent).toContain("it does not list the app's internal /api routes");
     expect(apiTile.getAttribute("aria-pressed")).toBe("true");
     expect(api.get).toHaveBeenCalledTimes(1);
   });

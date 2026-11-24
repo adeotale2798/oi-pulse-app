@@ -312,4 +312,5 @@ describe("Admin guest sign-in setting", () => {
     expect(termsContent.hidden).toBe(true);
     expect(feedbackContent.hidden).toBe(true);
   });
+
 });

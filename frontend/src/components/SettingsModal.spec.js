@@ -23,7 +23,16 @@ jest.mock("@/components/ui/dialog", () => {
   const React = require("react");
   const element = (tag) => ({ children, ...props }) => React.createElement(tag, props, children);
   return {
-    Dialog: ({ open, children }) => open ? React.createElement("div", null, children) : null,
+    Dialog: ({ open, children, onOpenChange }) => open ? React.createElement(
+      "div",
+      null,
+      children,
+      React.createElement("button", {
+        type: "button",
+        "data-testid": "mock-close-settings",
+        onClick: () => onOpenChange(false),
+      }, "Close settings"),
+    ) : null,
     DialogContent: element("div"),
     DialogHeader: element("header"),
     DialogTitle: element("h2"),
@@ -104,10 +113,46 @@ const savedDesk = {
   positions_poll_interval_seconds: 2,
 };
 
+const orderExecutionPolicy = {
+  availability: {
+    kill_switch: { admin: true, public: false },
+    auto_rm: { admin: true, public: false },
+  },
+  kill_switch: {
+    atm_exclusion_percentage: 0.5,
+    maximum_atm_exclusion_percentage: 5,
+    indices: { NIFTY: true, BANKNIFTY: true, SENSEX: true },
+    additional_indices: [],
+    order_types: ["MARKET", "LIMIT", "SL", "SL-M"],
+    cancel_pending_buy_orders: true,
+    square_off_partially_filled_buys: true,
+    allowlisted_symbols: [],
+    allowlisted_tags: [],
+    session_restriction: { enabled: false, start: "09:15", end: "15:30" },
+  },
+  auto_rm: {
+    multiplier: 2,
+    minimum_multiplier: 1,
+    maximum_multiplier: 10,
+    additional_premium: 0,
+    maximum_additional_premium: 100,
+    enabled_for_new_users: false,
+    eligible_exchanges: ["NFO", "BFO"],
+    eligible_segments: ["NFO-OPT", "BFO-OPT"],
+    order_type: "SL",
+    limit_offset_ticks: 1,
+    rejection_behavior: "degraded",
+    connectivity_behavior: "degraded",
+  },
+  live_execution_allowed: false,
+  egress_ip_confirmed: false,
+};
+
 describe("SettingsModal mobile layout and independent saves", () => {
   let container;
   let root;
   let originalWidth;
+  let originalConfirm;
 
   beforeEach(() => {
     localStorage.clear();
@@ -116,6 +161,7 @@ describe("SettingsModal mobile layout and independent saves", () => {
     toast.success.mockReset();
     toast.error.mockReset();
     originalWidth = window.innerWidth;
+    originalConfirm = window.confirm;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 320 });
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -127,11 +173,12 @@ describe("SettingsModal mobile layout and independent saves", () => {
     act(() => root.unmount());
     container.remove();
     Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
+    window.confirm = originalConfirm;
   });
 
-  async function renderAdminSettings() {
+  async function renderAdminSettings(onOpenChange = jest.fn()) {
     await act(async () => {
-      root.render(<SettingsModal open onOpenChange={jest.fn()} isAdmin />);
+      root.render(<SettingsModal open onOpenChange={onOpenChange} isAdmin />);
       await Promise.resolve();
     });
     return document.querySelector('[data-testid="settings-modal"]');
@@ -155,6 +202,101 @@ describe("SettingsModal mobile layout and independent saves", () => {
       expect(action.className).toContain("w-full");
       expect(action.className).toContain("max-sm:flex-col");
     }
+  });
+
+  it("adds Order Execution as the sixth Admin tile and loads its policy in that panel", async () => {
+    api.get.mockImplementation((path) => {
+      if (path === "/admin/order-execution/settings") {
+        return Promise.resolve({ data: { settings: orderExecutionPolicy } });
+      }
+      if (path === "/order-execution/broker-health") {
+        return Promise.resolve({ data: { broker: { status: "DISCONNECTED" } } });
+      }
+      return Promise.resolve({ data: savedDesk });
+    });
+
+    const modal = await renderAdminSettings();
+    const tileIds = Array.from(
+      modal.querySelectorAll('button[data-testid^="settings-pane-"]'),
+    ).map((tile) => tile.dataset.testid);
+    expect(tileIds).toEqual([
+      "settings-pane-alerts",
+      "settings-pane-market",
+      "settings-pane-data",
+      "settings-pane-pages",
+      "settings-pane-signals",
+      "settings-pane-execution",
+    ]);
+
+    await act(async () => {
+      modal.querySelector('[data-testid="settings-pane-execution"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(modal.querySelector('[data-testid="settings-pane-execution"]').getAttribute("aria-pressed"))
+      .toBe("true");
+    expect(modal.querySelector('[data-testid="order-execution-admin-settings"]')).not.toBeNull();
+    expect(modal.textContent).toContain("Who can access it?");
+    expect(modal.querySelector('[data-testid="settings-save-bar"]')).toBeNull();
+    expect(Array.from(modal.querySelectorAll("button")).some((button) => button.textContent.includes("Save policy"))).toBe(true);
+  });
+
+  it("warns before discarding unsaved Order Execution policy when switching tiles or closing", async () => {
+    api.get.mockImplementation((path) => {
+      if (path === "/admin/order-execution/settings") {
+        return Promise.resolve({ data: { settings: orderExecutionPolicy } });
+      }
+      if (path === "/order-execution/broker-health") {
+        return Promise.resolve({ data: { broker: { status: "DISCONNECTED" } } });
+      }
+      return Promise.resolve({ data: savedDesk });
+    });
+    const onOpenChange = jest.fn();
+    const modal = await renderAdminSettings(onOpenChange);
+    await act(async () => {
+      modal.querySelector('[data-testid="settings-pane-execution"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const publicControl = Array.from(modal.querySelectorAll("label"))
+      .find((label) => label.textContent.includes("Enable for Public"))
+      .querySelector("input");
+    await act(async () => publicControl.click());
+
+    window.confirm = jest.fn(() => false);
+    await act(async () => modal.querySelector('[data-testid="settings-pane-signals"]').click());
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("Discard them and leave this tile"));
+    expect(modal.querySelector('[data-testid="order-execution-admin-settings"]')).not.toBeNull();
+
+    window.confirm.mockReturnValue(true);
+    await act(async () => modal.querySelector('[data-testid="settings-pane-signals"]').click());
+    expect(modal.querySelector('[data-testid="order-execution-admin-settings"]')).toBeNull();
+
+    await act(async () => {
+      modal.querySelector('[data-testid="settings-pane-execution"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const reopenedPublicControl = Array.from(modal.querySelectorAll("label"))
+      .find((label) => label.textContent.includes("Enable for Public"))
+      .querySelector("input");
+    await act(async () => reopenedPublicControl.click());
+    window.confirm.mockReturnValue(false);
+    await act(async () => document.querySelector('[data-testid="mock-close-settings"]').click());
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    window.confirm.mockReturnValue(true);
+    await act(async () => document.querySelector('[data-testid="mock-close-settings"]').click());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps the Admin-only Order Execution tile hidden from member settings", async () => {
+    await act(async () => {
+      root.render(<SettingsModal open onOpenChange={jest.fn()} />);
+      await Promise.resolve();
+    });
+
+    const modal = document.querySelector('[data-testid="settings-modal"]');
+    expect(modal.querySelector('[data-testid="settings-pane-execution"]')).toBeNull();
   });
 
   it("saves browser-local thresholds without posting desk settings", async () => {

@@ -39,6 +39,7 @@ LOCAL_DEV_ADMIN_BYPASS=true
 # Optional Kite bootstrap (otherwise configure via UI “Kite API”):
 # KITE_API_KEY=
 # KITE_ACCESS_TOKEN=
+# ORDER_EXECUTION_ALLOW_LIVE=false  # Leave unset/false unless live execution is operationally verified.
 
 # Optional Telegram:
 # TELEGRAM_BOT_TOKEN=

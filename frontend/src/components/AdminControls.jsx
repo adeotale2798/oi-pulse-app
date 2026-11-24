@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import AccessControlModal from "@/components/AccessControlModal";
 import ChangePasswordModal from "@/components/ChangePasswordModal";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import OrderExecutionControls from "@/components/OrderExecutionControls";
 
 // Shared across inline + panel instances so we don't double-toast / double-open.
 let sharedPrevPending = null;
@@ -224,7 +225,7 @@ export default function AdminControls({
 
   const isAdmin = state ? !!state.is_admin : !!assumedAdmin;
   if (!isAdmin) {
-    return null;
+    return <OrderExecutionControls />;
   }
 
   const publicOn = !!(state?.public_access_open);
@@ -433,20 +434,23 @@ export default function AdminControls({
       {publicToggle}
 
       {!isPanel && (
-        <label
-          className="inline-flex items-center gap-1.5 whitespace-nowrap text-[10px] font-semibold text-amber-700 dark:text-amber-300"
-          title="Guests see the maintenance screen; admin access remains available"
-          data-testid="admin-maintenance-inline"
-        >
-          <span className="hidden xl:inline">Maintenance</span>
-          <Switch
-            checked={!!state?.maintenance_mode}
-            onCheckedChange={toggleMaintenance}
-            disabled={busy}
-            data-testid="admin-maintenance-toggle"
-            className="scale-75"
-          />
-        </label>
+        <>
+          <OrderExecutionControls />
+          <label
+            className="inline-flex items-center gap-1.5 whitespace-nowrap text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+            title="Guests see the maintenance screen; admin access remains available"
+            data-testid="admin-maintenance-inline"
+          >
+            <span className="hidden xl:inline">Maintenance</span>
+            <Switch
+              checked={!!state?.maintenance_mode}
+              onCheckedChange={toggleMaintenance}
+              disabled={busy}
+              data-testid="admin-maintenance-toggle"
+              className="scale-75"
+            />
+          </label>
+        </>
       )}
 
       {isPanel && (
@@ -477,6 +481,7 @@ export default function AdminControls({
               <span className="ml-auto text-[10px] rounded-full bg-amber-100 text-amber-800 px-1.5">{pending}</span>
             )}
           </Button>
+          <OrderExecutionControls stacked />
           <Button
             data-testid="admin-menu-change-password"
             variant="outline"

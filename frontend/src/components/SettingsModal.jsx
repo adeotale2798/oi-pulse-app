@@ -9,11 +9,12 @@ import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { Settings2, Bell, Clock, Database, LayoutGrid, Activity } from "lucide-react";
+import { Settings2, Bell, Clock, Database, LayoutGrid, Activity, Shield } from "lucide-react";
 import { loadOISettings, saveOISettings, DEFAULT_OI_SETTINGS } from "@/lib/oiSettings";
 import { settingsAreWritable } from "@/lib/settingsWriteGuard";
 import { countChangedSettings } from "@/lib/settingsSnapshot";
 import InfoTip from "@/components/InfoTip";
+import OrderExecutionAdminSettings from "@/components/OrderExecutionAdminSettings";
 
 import { DESK_IDS, isMcxMajorId } from "@/lib/universe";
 
@@ -45,6 +46,7 @@ const SETTINGS_PANES = [
   { id: "data", label: "Data collection", hint: "OI / straddle / positions poll", admin: true },
   { id: "pages", label: "Dashboard pages", hint: "Public vs admin ticks, OI extras", admin: true },
   { id: "signals", label: "Chart signals", hint: "Huge shift, gamma, velocity, lots" },
+  { id: "execution", label: "Order Execution", hint: "Availability, defaults, live safety", admin: true },
 ];
 
 function readSavedAt(key) {
@@ -120,6 +122,29 @@ export default function SettingsModal({
   const [lastLoadedAt, setLastLoadedAt] = useState(null);
   const [saveError, setSaveError] = useState("");
   const [pane, setPane] = useState("alerts");
+  const [orderExecutionDirty, setOrderExecutionDirty] = useState(false);
+
+  const changePane = (nextPane) => {
+    if (nextPane === pane) return;
+    if (
+      pane === "execution"
+      && orderExecutionDirty
+      && !window.confirm("Order Execution has unsaved changes. Discard them and leave this tile?")
+    ) return;
+    setOrderExecutionDirty(false);
+    setPane(nextPane);
+  };
+
+  const changeModalOpen = (nextOpen) => {
+    if (
+      !nextOpen
+      && pane === "execution"
+      && orderExecutionDirty
+      && !window.confirm("Order Execution has unsaved changes. Discard them and close Admin configuration?")
+    ) return;
+    if (!nextOpen) setOrderExecutionDirty(false);
+    onOpenChange(nextOpen);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -392,7 +417,7 @@ export default function SettingsModal({
   const deviceStatus = deviceDirty ? "Unsaved changes" : "Saved in this browser";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={changeModalOpen}>
       <DialogContent data-testid="settings-modal" className="flex h-[min(90dvh,calc(100dvh-1rem))] max-h-[min(90dvh,calc(100dvh-1rem))] max-w-2xl min-w-0 flex-col gap-3 overflow-hidden max-sm:gap-2 max-sm:p-4 max-md:top-[max(0.5rem,env(safe-area-inset-top))] max-md:translate-y-0 max-md:w-[calc(100vw-1rem)]">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
@@ -466,14 +491,15 @@ export default function SettingsModal({
         <>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1" data-testid="settings-pane-tiles">
           {SETTINGS_PANES.filter((p) => !p.admin || isAdmin).map((p) => {
-            const Icon = p.id === "alerts" ? Bell : p.id === "market" ? Clock : p.id === "data" ? Database : p.id === "pages" ? LayoutGrid : Activity;
+            const Icon = p.id === "alerts" ? Bell : p.id === "market" ? Clock : p.id === "data" ? Database : p.id === "pages" ? LayoutGrid : p.id === "execution" ? Shield : Activity;
             const on = pane === p.id;
             return (
               <button
                 key={p.id}
                 type="button"
                 data-testid={`settings-pane-${p.id}`}
-                onClick={() => setPane(p.id)}
+                aria-pressed={on}
+                onClick={() => changePane(p.id)}
                 className={`text-left rounded-lg border px-2.5 py-2 min-h-[3.5rem] ${
                   on ? "border-emerald-600 bg-emerald-50 shadow-sm" : "border-slate-200 bg-white hover:border-slate-300"
                 }`}
@@ -1223,11 +1249,15 @@ export default function SettingsModal({
           </section>
           </>
           ) : null}
+          {isAdmin && pane === "execution" ? (
+            <OrderExecutionAdminSettings onDirtyChange={setOrderExecutionDirty} />
+          ) : null}
           </div>
         </>
         )}
         </div>
 
+        {pane !== "execution" && (
         <div className="flex flex-col items-stretch gap-2 border-t border-slate-200 bg-background pt-3 sm:flex-row sm:items-center sm:justify-between" data-testid="settings-save-bar">
           <Button
             variant="ghost"
@@ -1265,6 +1295,7 @@ export default function SettingsModal({
             </Button>
           </div>
         </div>
+        )}
       </DialogContent>
     </Dialog>
   );
