@@ -435,7 +435,7 @@ export default function AdminControls({
 
       {!isPanel && (
         <>
-          <OrderExecutionControls />
+          <OrderExecutionControls adminView />
           <label
             className="inline-flex items-center gap-1.5 whitespace-nowrap text-[10px] font-semibold text-amber-700 dark:text-amber-300"
             title="Guests see the maintenance screen; admin access remains available"
@@ -481,7 +481,7 @@ export default function AdminControls({
               <span className="ml-auto text-[10px] rounded-full bg-amber-100 text-amber-800 px-1.5">{pending}</span>
             )}
           </Button>
-          <OrderExecutionControls stacked />
+          <OrderExecutionControls stacked adminView />
           <Button
             data-testid="admin-menu-change-password"
             variant="outline"

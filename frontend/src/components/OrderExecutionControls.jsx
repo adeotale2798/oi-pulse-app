@@ -131,7 +131,7 @@ function getFeatureNextAction(feature, item, settings, isDirty) {
   return "Live readiness is available for this account.";
 }
 
-export default function OrderExecutionControls({ stacked = false }) {
+export default function OrderExecutionControls({ stacked = false, adminView = false }) {
   const [status, setStatus] = useState(null);
   const [activeFeature, setActiveFeature] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -177,6 +177,16 @@ export default function OrderExecutionControls({ stacked = false }) {
     () => Object.keys(FEATURES).filter((feature) => status?.[feature]?.available),
     [status],
   );
+  const unavailableAdminFeatures = useMemo(
+    () => Object.keys(FEATURES).filter((feature) => !status?.[feature]?.available),
+    [status],
+  );
+  const unavailableAdminNames = unavailableAdminFeatures.map((feature) => FEATURES[feature].title);
+  const adminAvailabilityMessage = unavailableAdminNames.length === Object.keys(FEATURES).length
+    ? "Kill Switch and Auto RM are hidden because Admin availability is off. In Admin Settings → Order Execution, enable “Enable for Admin” for the features you need, then save the policy."
+    : `${unavailableAdminNames[0]} is hidden because Admin availability is off. Enable “Enable for Admin” for it in Admin Settings → Order Execution, then save the policy.`;
+  const adminStatusError = status === null && error;
+  // Admin must see why availability-gated controls are absent instead of an empty header slot.
 
   const refreshBrokerHealth = useCallback(async () => {
     setBrokerHealthLoading(true);
@@ -458,6 +468,53 @@ export default function OrderExecutionControls({ stacked = false }) {
             })}
           </div>
         </div>
+      )}
+
+      {adminView && adminStatusError && (
+        stacked ? (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            data-testid="order-execution-status-unavailable"
+          >
+            <span>Order Execution controls could not load: {error}</span>
+            <button type="button" className="shrink-0 font-semibold underline underline-offset-2" onClick={refresh}>
+              Retry
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-amber-700 hover:bg-amber-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-600"
+            aria-label={`Order Execution controls could not load: ${error}. Retry`}
+            title={`Order Execution controls could not load: ${error}. Click to retry.`}
+            data-testid="order-execution-status-unavailable"
+            onClick={refresh}
+          >
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )
+      )}
+      {adminView && status && unavailableAdminFeatures.length > 0 && (
+        stacked ? (
+          <div
+            role="status"
+            className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900"
+            data-testid="order-execution-admin-availability"
+          >
+            {adminAvailabilityMessage}
+          </div>
+        ) : (
+          <span
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-amber-700"
+            role="img"
+            aria-label={adminAvailabilityMessage}
+            title={adminAvailabilityMessage}
+            data-testid="order-execution-admin-availability"
+          >
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+          </span>
+        )
       )}
 
       <Dialog

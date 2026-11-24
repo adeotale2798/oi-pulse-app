@@ -68,6 +68,54 @@ describe("OrderExecutionControls", () => {
     expect(api.get).toHaveBeenCalledWith("/order-execution/status");
   });
 
+  it("shows an Admin retry when status fails instead of silently hiding all controls", async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 503, data: { detail: "Order Execution settings are unavailable" } },
+    });
+
+    await act(async () => {
+      root.render(<OrderExecutionControls stacked adminView />);
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="order-execution-status-unavailable"]')).not.toBeNull();
+    expect(container.textContent).toContain("Order Execution settings are unavailable");
+    expect(container.querySelector('[data-testid="order-execution-open-kill_switch"]')).toBeNull();
+
+    api.get.mockResolvedValue({ data: {
+      kill_switch: {
+        available: true,
+        settings: { enabled: false },
+        status: "DISABLED",
+        broker: { connected: false, status: "DISCONNECTED" },
+      },
+      auto_rm: { available: false, settings: { enabled: false }, status: "DISABLED" },
+    } });
+    await act(async () => {
+      container.querySelector('[data-testid="order-execution-status-unavailable"] button').click();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="order-execution-open-kill_switch"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="order-execution-status-unavailable"]')).toBeNull();
+  });
+
+  it("explains which Admin availability setting hides unavailable features", async () => {
+    api.get.mockResolvedValue({ data: {
+      kill_switch: { available: false, settings: { enabled: false }, status: "DISABLED" },
+      auto_rm: { available: false, settings: { enabled: false }, status: "DISABLED" },
+    } });
+
+    await act(async () => {
+      root.render(<OrderExecutionControls stacked adminView />);
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="order-execution-admin-availability"]')).not.toBeNull();
+    expect(container.textContent).toContain("Admin availability is off");
+    expect(container.textContent).toContain("save the policy");
+  });
+
   it("keeps activation on the main screen and saves it without opening settings", async () => {
     const killSwitchSettings = {
       enabled: false,

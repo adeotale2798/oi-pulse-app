@@ -59,6 +59,7 @@ describe("post-login entry terms gate", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    jest.useRealTimers();
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
 
@@ -138,5 +139,48 @@ describe("post-login entry terms gate", () => {
       expect.objectContaining({ id: "terms-updated-2026-12-01-1" }),
     );
     expect(api.post).toHaveBeenCalledWith("/legal/terms/notified", { revision: "2026-12-01-1" });
+  });
+
+  it("explains a temporary backend outage and retries without bypassing Terms verification", async () => {
+    jest.useFakeTimers();
+    let termsRequests = 0;
+    api.get.mockImplementation((path) => {
+      if (path === "/legal/terms" && termsRequests === 0) {
+        termsRequests += 1;
+        return Promise.reject({ response: { status: 503 } });
+      }
+      return Promise.resolve({
+        data: path === "/legal/terms"
+          ? { revision: ENTRY_TERMS_REVISION, content: "Current Terms" }
+          : {
+              revision: ENTRY_TERMS_REVISION,
+              accepted: true,
+              has_previous_acceptance: true,
+              notice_due: false,
+            },
+      });
+    });
+
+    await act(async () => {
+      root.render(<EntryTermsGate><div data-testid="desk">Desk</div></EntryTermsGate>);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector("h1").textContent).toBe("We can’t verify the latest Terms yet");
+    expect(container.querySelector("[role='alert']").textContent).toContain(
+      "The desk server is temporarily unavailable",
+    );
+    expect(container.textContent).toContain("We’ll retry automatically");
+    expect(container.querySelector("[data-testid='desk']")).toBeNull();
+
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector("[data-testid='desk']")).not.toBeNull();
+    expect(api.get).toHaveBeenCalledTimes(3);
   });
 });
