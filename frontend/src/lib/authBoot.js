@@ -61,6 +61,11 @@ export function isTransientHttpError(err) {
   return status >= 500;
 }
 
+// Do not treat a successful-but-unavailable boot response as proof that a role changed.
+export function isAuthStateUsable(state) {
+  return Boolean(state) && state.auth_unavailable !== true;
+}
+
 export function storedDeskSession() {
   try {
     if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("oi_admin_token")) {

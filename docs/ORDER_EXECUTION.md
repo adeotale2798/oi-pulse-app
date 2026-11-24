@@ -73,6 +73,11 @@ seed script is missing. The Admin dashboard now shows a retry affordance for a
 failed status request and directs Admin to the policy switches when features
 are intentionally unavailable.
 
+Availability and Live readiness use the role from the authenticated request.
+The opaque account owner ID is intentionally role-neutral and must never be
+used to infer Admin/Public access. In particular, Admin availability must
+remain independent of the Public rollout master.
+
 `backend/cas_rule_expiry_automation/kite_client.py` currently provides
 CAS-specific market-order helpers; there is no separate general-purpose order
 execution service or authenticated user execution stream. Do not call or change

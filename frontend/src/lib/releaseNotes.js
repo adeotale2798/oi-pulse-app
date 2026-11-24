@@ -4,6 +4,52 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.26",
+    date: "2026-11-24",
+    user: [
+      "The public maintenance screen no longer shows a protected-history error while loading its NIFTY preview.",
+      "Its initial NIFTY snapshot now comes from the same sanitized public preview used by login.",
+    ],
+    admin: [
+      "Maintenance UI now uses `/public/login-preview/oi`; the protected `/history/NIFTY` endpoint is no longer requested from the public screen.",
+      "Regression coverage verifies the public request shape and confirms the protected history route is not called.",
+    ],
+  },
+  {
+    version: "24.25",
+    date: "2026-11-24",
+    user: [
+      "Admin Settings now shows a retryable error instead of loading default values during a database outage.",
+      "A save will not proceed until the saved configuration can be loaded, protecting existing provider credentials and settings.",
+    ],
+    admin: [
+      "Admin platform-config reads use a bounded, strict Mongo lookup; unavailable reads/writes return HTTP 503 and log only the failure type.",
+      "Regression tests verify config outages do not attempt writes and valid settings still save and reload.",
+    ],
+  },
+  {
+    version: "24.24",
+    date: "2026-11-24",
+    user: [
+      "A brief Admin authentication-service interruption no longer switches the dashboard to Public view or signs you out.",
+      "Admin Settings now reports temporary authentication outages as retryable instead of incorrectly saying the page is Admin-only.",
+    ],
+    admin: [
+      "Admin-session database failures return 503 without clearing the browser session token; invalid or expired sessions remain 401.",
+      "Auth state consumers keep the last verified role when the backend explicitly reports that authentication is unavailable.",
+    ],
+  },
+  {
+    version: "24.23",
+    date: "2026-11-24",
+    user: [
+      "Admin Kill Switch and Auto RM controls now follow the Admin availability switches even when Public rollout is off.",
+    ],
+    admin: [
+      "Order Execution status now evaluates feature and Live readiness from the authenticated role, not the opaque account-scoped owner key.",
+    ],
+  },
+  {
     version: "24.22",
     date: "2026-11-24",
     user: [

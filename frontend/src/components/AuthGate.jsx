@@ -1,7 +1,13 @@
 import { useEffect, useState, useRef } from "react";
 import { Navigate, Link, useLocation } from "react-router-dom";
 import { api, clearGuestAuth, clearAdminAuth, persistGuestAuth, persistAdminSession } from "@/lib/api";
-import { isTransientHttpError, storedDeskSession, optimisticDeskAuthState, withTimeout } from "@/lib/authBoot";
+import {
+  isAuthStateUsable,
+  isTransientHttpError,
+  storedDeskSession,
+  optimisticDeskAuthState,
+  withTimeout,
+} from "@/lib/authBoot";
 import useQuiescentAwarePolling from "@/hooks/useQuiescentAwarePolling";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -108,6 +114,21 @@ export default function AuthGate({ children }) {
         lastErr = err;
       }
       if (!data) throw lastErr || new Error("auth state unavailable");
+
+      if (!isAuthStateUsable(data)) {
+        let last = null;
+        try { last = window.__oi_last_auth_state; } catch (_) { /* noop */ }
+        setState((current) => {
+          if (current.is_admin || current.is_guest || current.is_member) {
+            return { ...current, loading: false };
+          }
+          if (last?.is_admin || last?.is_guest || last?.is_member) {
+            return { loading: false, ...last };
+          }
+          return { loading: false, ...data };
+        });
+        return;
+      }
 
       if (data.requires_login && !data.is_admin && !data.is_member) {
         clearGuestAuth();

@@ -173,27 +173,32 @@ export default function MaintenanceScreen({
     let cancelled = false;
     const load = async () => {
       try {
-        const { data } = await api.get("/history/NIFTY", {
-          params: { minutes: 60 },
+        // This screen is public; seed it only from the sanitized public preview API.
+        const { data } = await api.get("/public/login-preview/oi", {
           timeout: 12000,
         });
         if (cancelled) return;
-        const pointsByTime = new Map();
-        for (const snapshot of data?.history || []) {
-          const price = Number(snapshot.price);
-          const timestamp = String(snapshot.timestamp || "");
-          if (timestamp && Number.isFinite(Date.parse(timestamp)) && Number.isFinite(price) && price > 0) {
-            pointsByTime.set(timestamp, { timestamp, price });
-          }
-        }
-        const points = [...pointsByTime.values()]
-          .sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp))
-          .slice(-240);
+        const timestamp = String(data?.current?.timestamp || "");
+        const price = Number(data?.current?.price);
+        const parsedTimestamp = Date.parse(timestamp);
+        const snapshotAgeMs = Date.now() - parsedTimestamp;
+        const recentWhileOpen = !marketOpen
+          || (Number.isFinite(parsedTimestamp)
+            && snapshotAgeMs >= 0
+            && snapshotAgeMs <= 60 * 60 * 1000);
+        const points = data?.available === true
+          && timestamp
+          && Number.isFinite(parsedTimestamp)
+          && Number.isFinite(price)
+          && price > 0
+          && recentWhileOpen
+          ? [{ timestamp, price }]
+          : [];
         setNiftyHistory({
           points,
-          source: data?.source || null,
+          source: null,
           loading: false,
-          unavailable: false,
+          unavailable: points.length === 0,
         });
       } catch {
         if (cancelled) return;
@@ -210,7 +215,7 @@ export default function MaintenanceScreen({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [walkthroughUnavailable]);
+  }, [marketOpen, walkthroughUnavailable]);
 
   const liveByName = new Map((liveMarket?.tickers || []).map((item) => [
     String(item.index || item.label).toUpperCase(),
@@ -250,17 +255,26 @@ export default function MaintenanceScreen({
     : niftyHistory.source === "last_session"
       ? "LAST SESSION"
       : "";
+  const lastNiftyTime = lastNiftyPoint
+    ? new Date(lastNiftyPoint.timestamp).toLocaleTimeString("en-IN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Kolkata",
+    })
+    : "";
   const historyStatus = niftyHistory.loading
-    ? "Loading NIFTY history…"
+    ? "Loading NIFTY snapshot…"
     : niftyHistory.unavailable
       ? niftyHistory.points.length
         ? "Update failed · showing last available"
-        : "NIFTY history unavailable"
+        : "NIFTY snapshot unavailable"
       : niftyHistory.points.length < 2
-        ? "Not enough history to draw a chart"
+        ? lastNiftyPoint
+          ? `${niftyHistory.source === "live_window" ? "Updated" : "Last snapshot"} · ${lastNiftyTime} IST`
+          : "NIFTY snapshot unavailable"
         : niftyHistory.source === "last_session"
-          ? `Last session · ${new Date(lastNiftyPoint.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST`
-          : `Updated · ${new Date(lastNiftyPoint.timestamp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST`;
+          ? `Last session · ${lastNiftyTime} IST`
+          : `Updated · ${lastNiftyTime} IST`;
 
   return (
     <div className="maintenance-page relative flex h-[100dvh] min-h-[100dvh] flex-col overflow-hidden bg-[#020b0e] px-4 py-3 text-white sm:px-8 sm:py-4">

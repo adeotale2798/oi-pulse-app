@@ -19,6 +19,17 @@ Stack: **React (CRA/craco) + FastAPI + Motor/MongoDB + Kite Connect**.
 
 Auth state: `GET /api/auth/state` (public flag, guest sign-in and Google availability, admin/guest/member flags, member plan/features and plan availability, signup/provider availability, pending request count, and public walkthrough availability).
 
+An Admin-session database lookup failure is a temporary service outage, not an
+invalid login: protected Admin routes return HTTP 503 and `/auth/state` reports
+an unavailable service rather than a Public role. The browser preserves the
+last verified Admin view and session token while retrying; missing, invalid, or
+expired sessions continue to receive HTTP 401.
+
+Admin Settings also treats a failed platform-configuration database read as a
+temporary service outage. It does not show editable defaults or attempt a
+save until the stored configuration can be loaded, preventing a partial
+database recovery from replacing saved provider settings or credentials.
+
 Admin Settings → Public entry connection sets the main site's wait before its
 auth-service retry screen appears (5–60 seconds; default 10). The public
 `GET /api/public/boot-config` endpoint returns only that duration and no

@@ -11,7 +11,7 @@ import MaintenanceScreen from "@/components/MaintenanceScreen";
 import DataLoadingState from "@/components/DataLoadingState";
 import { installDeskErrorLog } from "@/lib/errorLog";
 import { api } from "@/lib/api";
-import { loadPublicEntryAuthState } from "@/lib/authBoot";
+import { isAuthStateUsable, loadPublicEntryAuthState } from "@/lib/authBoot";
 import { isSiteWalkthroughPath } from "@/lib/siteWalkthroughApi";
 import { captureMembershipAttribution } from "@/lib/membershipAttribution";
 
@@ -50,6 +50,9 @@ function PublicEntry() {
     // Keep a stalled auth API from trapping the public entry on its boot spinner.
     return loadPublicEntryAuthState(api)
       .then(({ data }) => {
+        if (!isAuthStateUsable(data)) {
+          throw new Error("Access service is temporarily unavailable");
+        }
         setShowLanding(!!data?.public_landing_enabled);
         setMaintenanceMode(!!data?.maintenance_mode);
         setIsAdmin(!!data?.is_admin);

@@ -45,7 +45,7 @@ describe("MaintenanceScreen", () => {
     expect(markup).toContain("maintenance-footer");
     expect(markup).toContain("maintenance-status-pill");
     expect(markup).toContain("oi-auth-footer-compact");
-    expect(markup).toContain("Loading NIFTY history…");
+    expect(markup).toContain("Loading NIFTY snapshot…");
     expect(markup).not.toContain("25,842.3");
     expect(markup).not.toContain("<polyline");
     expect(markup).not.toContain("bg-gradient-to-b from-slate-700 to-slate-950");
@@ -105,6 +105,36 @@ describe("MaintenanceScreen", () => {
     expect(api.get).not.toHaveBeenCalled();
     expect(fetchExtras).not.toHaveBeenCalled();
     expect(fetchTickers).not.toHaveBeenCalled();
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("uses only the sanitized public NIFTY preview while the maintenance screen is public", async () => {
+    api.get.mockResolvedValue({
+      data: {
+        available: true,
+        current: {
+          timestamp: "2026-11-24T09:30:00+05:30",
+          price: 25000,
+        },
+        data_status: { is_live: false },
+      },
+    });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(React.createElement(MaintenanceScreen, {
+        onRetry: () => {},
+      }));
+      await Promise.resolve();
+    });
+
+    expect(api.get).toHaveBeenCalledWith("/public/login-preview/oi", { timeout: 12000 });
+    expect(api.get).not.toHaveBeenCalledWith("/history/NIFTY", expect.anything());
+    expect(container.textContent).toContain("25,000");
+    expect(container.textContent).toContain("Last snapshot");
 
     await act(async () => root.unmount());
     container.remove();

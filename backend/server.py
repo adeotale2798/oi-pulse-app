@@ -365,6 +365,31 @@ async def _find_one_capped(coll, query, timeout=2.0):
         return None
 
 
+async def _find_admin_session_capped(token: str):
+    """Keep transient Mongo failures distinct from a genuinely invalid Admin token."""
+    collection = getattr(db, "admin_sessions", None) if db is not None else None
+    if collection is None:
+        raise HTTPException(503, "Admin authentication is temporarily unavailable")
+    try:
+        try:
+            return await asyncio.wait_for(
+                collection.find_one({"_id": token}, maxTimeMS=1500),
+                timeout=2.0,
+            )
+        except TypeError:
+            return await asyncio.wait_for(
+                collection.find_one({"_id": token}),
+                timeout=2.0,
+            )
+    except Exception as exc:
+        logging.getLogger("server").warning(
+            "Admin session lookup failed (%s)", type(exc).__name__
+        )
+        raise HTTPException(
+            503, "Admin authentication is temporarily unavailable"
+        ) from exc
+
+
 async def _admin_from_request(request: Request):
     if _is_local_dev_admin_bypass_request(request):
         return {
@@ -375,7 +400,7 @@ async def _admin_from_request(request: Request):
     tok = _extract_bearer(request, "x-admin-token")
     if not tok:
         return None
-    sess = await _find_one_capped(db.admin_sessions, {"_id": tok})
+    sess = await _find_admin_session_capped(tok)
     if not sess:
         return None
     try:
@@ -8962,6 +8987,35 @@ async def _load_platform_config() -> dict:
         return {}
 
 
+async def _load_admin_platform_config() -> dict:
+    """Do not let Admin edit defaults when the saved platform config is unavailable."""
+    collection = getattr(db, "settings", None) if db is not None else None
+    if collection is None:
+        raise HTTPException(503, "Admin settings are temporarily unavailable")
+    try:
+        try:
+            doc = await asyncio.wait_for(
+                collection.find_one(
+                    {"_id": PLATFORM_CONFIG_ID},
+                    maxTimeMS=1500,
+                ),
+                timeout=2.0,
+            )
+        except TypeError:
+            doc = await asyncio.wait_for(
+                collection.find_one({"_id": PLATFORM_CONFIG_ID}),
+                timeout=2.0,
+            )
+    except Exception as exc:
+        logging.getLogger("server").warning(
+            "Admin platform config lookup failed (%s)", type(exc).__name__
+        )
+        raise HTTPException(
+            503, "Admin settings are temporarily unavailable"
+        ) from exc
+    return doc or {}
+
+
 def _platform_pricing(doc: dict) -> dict:
     pricing = dict(DEFAULT_PRICING)
     stored = (doc or {}).get("pricing") or {}
@@ -9261,7 +9315,7 @@ async def admin_landing_plan_preview_set(
 
 @api_router.get("/admin/platform/config")
 async def admin_platform_config_get(_admin: bool = Depends(require_admin)):
-    doc = await _load_platform_config()
+    doc = await _load_admin_platform_config()
     google = (doc or {}).get("google") or {}
     razorpay = (doc or {}).get("razorpay") or {}
     return {
@@ -9291,9 +9345,7 @@ async def admin_platform_config_get(_admin: bool = Depends(require_admin)):
 
 @api_router.post("/admin/platform/config")
 async def admin_platform_config_set(payload: dict, _admin: bool = Depends(require_admin)):
-    if db is None:
-        raise HTTPException(503, "DB unavailable")
-    doc = await _load_platform_config()
+    doc = await _load_admin_platform_config()
     update: dict = {}
 
     if isinstance(payload.get("pricing"), dict):
@@ -9392,7 +9444,19 @@ async def admin_platform_config_set(payload: dict, _admin: bool = Depends(requir
         update["razorpay"] = rcfg
 
     if update:
-        await db.settings.update_one({"_id": PLATFORM_CONFIG_ID}, {"$set": update}, upsert=True)
+        try:
+            await db.settings.update_one(
+                {"_id": PLATFORM_CONFIG_ID},
+                {"$set": update},
+                upsert=True,
+            )
+        except Exception as exc:
+            logging.getLogger("server").warning(
+                "Admin platform config write failed (%s)", type(exc).__name__
+            )
+            raise HTTPException(
+                503, "Admin settings could not be saved; retry shortly"
+            ) from exc
     return {"ok": True}
 
 
@@ -11566,7 +11630,11 @@ def _order_execution_reconciliation_health(last_reconciled_at: Any) -> dict[str,
 
 
 async def _order_execution_feature_response(
-    owner_id: str, feature: str, global_settings: dict, account_settings: dict
+    owner_id: str,
+    feature: str,
+    global_settings: dict,
+    account_settings: dict,
+    role: str,
 ) -> dict:
     if db is None:
         raise HTTPException(503, "Database unavailable")
@@ -11646,20 +11714,16 @@ async def _order_execution_feature_response(
         ),
         "available": feature_is_available(
             feature,
-            "admin" if owner_id == "admin" else "public",
+            role,
             global_settings,
         ),
         "live_execution_available": _order_execution_live_is_armed(
             global_settings,
-            "admin" if owner_id == "admin" else (
-                "guest" if owner_id.startswith("guest:") else "member"
-            ),
+            role,
         ),
         "live_readiness": _order_execution_live_readiness(
             global_settings,
-            "admin" if owner_id == "admin" else (
-                "guest" if owner_id.startswith("guest:") else "member"
-            ),
+            role,
         ),
     }
 
@@ -11732,10 +11796,18 @@ async def order_execution_status(request: Request):
     )
     return {
         "kill_switch": await _order_execution_feature_response(
-            identity["owner_id"], "kill_switch", global_settings, account
+            identity["owner_id"],
+            "kill_switch",
+            global_settings,
+            account,
+            identity["role"],
         ),
         "auto_rm": await _order_execution_feature_response(
-            identity["owner_id"], "auto_rm", global_settings, account
+            identity["owner_id"],
+            "auto_rm",
+            global_settings,
+            account,
+            identity["role"],
         ),
     }
 
@@ -11749,7 +11821,7 @@ async def _order_execution_get_feature(request: Request, feature: str) -> dict:
         identity["owner_id"], global_settings, identity
     )
     return await _order_execution_feature_response(
-        identity["owner_id"], feature, global_settings, account
+        identity["owner_id"], feature, global_settings, account, identity["role"]
     )
 
 
@@ -11863,7 +11935,11 @@ async def _order_execution_put_feature(
         raise HTTPException(503, "Settings saved, but the audit record could not be written") from exc
     await _refresh_order_execution_owner(identity["owner_id"])
     return await _order_execution_feature_response(
-        identity["owner_id"], feature, global_settings, candidate
+        identity["owner_id"],
+        feature,
+        global_settings,
+        candidate,
+        identity["role"],
     )
 
 

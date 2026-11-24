@@ -22,6 +22,7 @@ import OrderExecutionControls from "@/components/OrderExecutionControls";
 import BrandMark from "@/components/BrandMark";
 import BrandLiveClock from "@/components/BrandLiveClock";
 import { api, fetchExtras, subscribeExtras, unsubscribeExtras, logoutGuest, clearAdminAuth } from "@/lib/api";
+import { isAuthStateUsable } from "@/lib/authBoot";
 import { toast } from "sonner";
 import { ERROR_LOG_UNSEEN_EVENT } from "@/lib/errorLog";
 
@@ -243,7 +244,7 @@ export default function Header({
   // for shared broadcasts (no duplicate poll).
   {
     const apply = useCallback((data) => {
-      if (data) setAuthState(data);
+      if (data && isAuthStateUsable(data)) setAuthState(data);
     }, []);
     const load = async () => {
       if (assumedAdmin || demoMode) return;
