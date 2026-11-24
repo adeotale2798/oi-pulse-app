@@ -4,6 +4,28 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.22",
+    date: "2026-11-24",
+    user: [
+      "Admin can now see whether Kill Switch / Auto RM controls are hidden by policy or unavailable because the status API failed, with a retry for the latter.",
+      "Order Execution defaults are applied by the app; no separate Mongo seed script is needed.",
+    ],
+    admin: [
+      "Added dashboard diagnostics for unavailable Admin execution features and documented platform-policy versus per-account settings persistence.",
+    ],
+  },
+  {
+    version: "24.21",
+    date: "2026-11-24",
+    user: [
+      "If a server deployment temporarily interrupts Terms verification, the page now explains what is happening and retries automatically.",
+      "The desk remains protected until the current Terms are confirmed; you can also retry manually without signing in again.",
+    ],
+    admin: [
+      "Terms verification retries transient network/server failures with bounded backoff and continues to block entry until the current revision is verified.",
+    ],
+  },
+  {
     version: "24.20",
     date: "2026-11-24",
     user: [

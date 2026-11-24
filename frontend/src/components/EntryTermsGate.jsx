@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { ShieldCheck, Loader2 } from "lucide-react";
+import { ShieldCheck, Loader2, RefreshCw, WifiOff } from "lucide-react";
 import "@/styles/auth.css";
 import {
   Dialog,
@@ -15,6 +15,20 @@ import { api, clearAdminAuth, clearGuestAuth } from "@/lib/api";
 export const ENTRY_TERMS_REVISION = "2026-11-23";
 const ENTRY_TERMS_ACCEPTANCE_KEY = "oi_entry_terms_acceptance";
 const LEGACY_TERMS_REVISIONS = new Set(["2026-11-08", ENTRY_TERMS_REVISION]);
+const TERMS_RETRY_DELAYS_MS = [2000, 5000, 10000];
+const TEMPORARY_TERMS_ERROR =
+  "The desk server is temporarily unavailable. This can happen during a deployment or restart.";
+
+function getTermsLoadFailure(error) {
+  const status = error?.response?.status;
+  const retryable = !status || status === 404 || status === 408 || status === 429 || status >= 500;
+  return {
+    retryable,
+    message: retryable
+      ? TEMPORARY_TERMS_ERROR
+      : error?.response?.data?.detail || "We couldn't verify the current Terms. Please try again.",
+  };
+}
 
 export function hasAcceptedEntryTerms() {
   try {
@@ -49,13 +63,14 @@ export function EntryTermsGate({ children }) {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [retryableError, setRetryableError] = useState(false);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const [consent, setConsent] = useState(false);
   const [saving, setSaving] = useState(false);
   const [declining, setDeclining] = useState(false);
 
-  const loadTerms = async () => {
+  const loadTerms = useCallback(async () => {
     setLoading(true);
-    setLoadError("");
     try {
       const { data: currentTerms } = await api.get("/legal/terms");
       let { data: currentStatus } = await api.get("/legal/terms/status");
@@ -66,6 +81,9 @@ export function EntryTermsGate({ children }) {
       }
       setTerms(currentTerms);
       setStatus(currentStatus);
+      setLoadError("");
+      setRetryableError(false);
+      setRetryAttempt(0);
       if (currentStatus.notice_due) {
         showTermsUpdatedNotice(currentStatus.revision);
         api.post("/legal/terms/notified", { revision: currentStatus.revision })
@@ -74,19 +92,32 @@ export function EntryTermsGate({ children }) {
           });
       }
     } catch (error) {
-      setLoadError(
-        error?.response?.data?.detail
-        || "The current Terms could not be verified. Please retry before entering the desk."
-      );
+      const failure = getTermsLoadFailure(error);
+      setLoadError(failure.message);
+      setRetryableError(failure.retryable);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadTerms();
     // Load once per authenticated session; the gate is remounted after sign-in.
-  }, []);
+  }, [loadTerms]);
+
+  // Deployments can briefly return transient errors; retry those, but never bypass verification.
+  useEffect(() => {
+    if (!loadError || !retryableError || loading || retryAttempt >= TERMS_RETRY_DELAYS_MS.length) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => {
+      setRetryAttempt((attempt) => attempt + 1);
+      loadTerms();
+    }, TERMS_RETRY_DELAYS_MS[retryAttempt]);
+
+    return () => window.clearTimeout(timer);
+  }, [loadError, loading, loadTerms, retryableError, retryAttempt]);
 
   const accept = async () => {
     if (!consent || !status?.revision || saving) return;
@@ -128,12 +159,56 @@ export function EntryTermsGate({ children }) {
   }
 
   if (loadError || !status) {
+    const canRetryAutomatically = retryableError && retryAttempt < TERMS_RETRY_DELAYS_MS.length;
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 px-5 text-center text-slate-100">
-        <p role="alert" className="max-w-md text-sm">{loadError || "Terms are unavailable."}</p>
-        <button type="button" onClick={loadTerms} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-900">
-          Retry
-        </button>
+      <main className="flex min-h-screen items-center justify-center bg-slate-950 px-5 py-10 text-slate-100">
+        <section className="w-full max-w-lg rounded-3xl border border-slate-700 bg-slate-900 px-6 py-8 text-center sm:px-10 sm:py-10">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-700 bg-slate-800 text-emerald-300" aria-hidden="true">
+            {loading ? <Loader2 className="h-7 w-7 animate-spin" /> : <WifiOff className="h-7 w-7" />}
+          </div>
+          <p className="mt-5 text-xs font-bold uppercase tracking-[0.16em] text-emerald-300">
+            {loading ? "Reconnecting to the desk" : "Temporary connection issue"}
+          </p>
+          <h1 className="mt-2 text-xl font-bold tracking-tight sm:text-2xl">
+            We can’t verify the latest Terms yet
+          </h1>
+          <p role="alert" className="mt-3 text-sm leading-6 text-slate-300">
+            {loadError || "The current Terms are temporarily unavailable."}
+            {" "}We’ll keep your session here until verification succeeds.
+          </p>
+          <p className="mt-3 min-h-5 text-xs leading-5 text-slate-400" aria-live="polite">
+            {loading
+              ? "Checking again now…"
+              : canRetryAutomatically
+                ? "We’ll retry automatically in a moment. You can also try now."
+                : retryableError
+                  ? "Automatic retries are paused. Please try again when the server is available."
+                  : "Please try again, or contact support if this continues."}
+          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setRetryAttempt(0);
+              loadTerms();
+            }}
+            className="mt-6 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-wait disabled:opacity-70"
+          >
+            {loading
+              ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+            {loading ? "Checking…" : "Try again"}
+          </button>
+          <p className="mt-5 text-xs text-slate-500">
+            Your account is not being signed out. The desk will open as soon as the current Terms can be verified.
+          </p>
+          <Link
+            to="/legal/terms"
+            className="mt-5 inline-block text-sm font-medium text-emerald-300 underline decoration-emerald-700 underline-offset-4 hover:text-emerald-200"
+          >
+            View Terms
+          </Link>
+        </section>
       </main>
     );
   }

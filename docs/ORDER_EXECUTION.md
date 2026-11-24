@@ -46,6 +46,33 @@ Admin Settings
   └─ ORDER EXECUTION → global availability, policy limits and live gate
 ```
 
+## Settings persistence and dashboard visibility
+
+No separate Mongo seed script is required. The Admin policy is stored under the
+existing platform settings document; `load_global_settings()` overlays saved
+values on built-in defaults (Admin availability defaults on, Public availability
+defaults off). The account's own Kill Switch and Auto RM preferences are
+initialized on its first authenticated status request with protection OFF and
+Monitor-only defaults. Those account defaults do not control whether the
+buttons are visible.
+
+The dashboard shows a feature button only when
+`GET /api/order-execution/status` succeeds and returns `available: true` for
+that feature. Admin availability is configured separately under Admin
+Settings → Order Execution → Customize Admin and individual Public access.
+After changing it, save the policy. Turning the switch off and on is not a
+database migration and does not create missing account preferences.
+
+If Admin controls are missing, check the saved
+`GET /api/admin/order-execution/settings` response for
+`settings.availability.kill_switch.admin` and
+`settings.availability.auto_rm.admin`, then check
+`GET /api/order-execution/status` for each feature's `available` value. A
+failed status request is a backend/API availability issue, not evidence that a
+seed script is missing. The Admin dashboard now shows a retry affordance for a
+failed status request and directs Admin to the policy switches when features
+are intentionally unavailable.
+
 `backend/cas_rule_expiry_automation/kite_client.py` currently provides
 CAS-specific market-order helpers; there is no separate general-purpose order
 execution service or authenticated user execution stream. Do not call or change

@@ -1,5 +1,17 @@
 # Changelog
 
+## V24.22 — 2026-11-24
+
+Explain why Admin Kill Switch / Auto RM controls are unavailable when the
+status API fails or Admin availability is disabled. Add an in-place retry for
+status failures and document that no Mongo seed script is required.
+
+## V24.21 — 2026-11-24
+
+Replace the bare Terms-verification failure with a branded explanation for
+temporary backend outages. Retry Terms verification automatically with bounded
+backoff and keep the desk blocked until the current Terms are confirmed.
+
 ## V24.20 — 2026-11-24
 
 Make phone Events browsing list-first: hide the cramped calendar and selected
