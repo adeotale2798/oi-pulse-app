@@ -140,6 +140,10 @@ of browser connectivity.
 - A feature is ACTIVE only after its account stream is connected and broker
   orders, trades and positions reconcile successfully. Disconnects and
   unverified actions are DEGRADED/RECONCILING, never success-shaped.
+- If a dialog reports that broker data or account configuration was invalid,
+  reconnect Kite and verify the linked account before retrying. The server
+  keeps the full exception traceback in its logs; `ORDER_EXECUTION_ALLOW_LIVE`
+  only arms the server-side Live gate and cannot repair a broker session.
 - Auto RM matches each candidate short option against Kite instrument metadata
   and reports its strike, option type, and expiry independently. Missing
   metadata is surfaced as DEGRADED; the runtime never guesses contract details

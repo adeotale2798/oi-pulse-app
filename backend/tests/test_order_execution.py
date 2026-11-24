@@ -29,6 +29,7 @@ from order_execution_runtime import (
     OrderExecutionRuntime,
     _AccountMonitor,
     _order_update_for_source,
+    runtime_error_message,
 )
 
 
@@ -46,6 +47,14 @@ INDEX_CONFIGS = {
         "segment": "MCX-OPT",
     },
 }
+
+
+def test_runtime_errors_show_actionable_safe_messages():
+    assert "ValueError" not in runtime_error_message(ValueError("secret broker detail"))
+    assert "reconnect Kite" in runtime_error_message(ValueError("secret broker detail"))
+    assert runtime_error_message(ConnectionError("broker unavailable")) == (
+        "Broker connection failed; reconnect Kite and retry."
+    )
 
 
 def test_default_settings_separate_availability_from_activation():

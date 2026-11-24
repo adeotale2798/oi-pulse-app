@@ -38,6 +38,18 @@ IndexConfigProvider = Callable[[], Mapping[str, Mapping[str, Any]]]
 LiveGate = Callable[[Mapping[str, Any], str], bool]
 
 
+def runtime_error_message(exc: BaseException) -> str:
+    """Expose an actionable runtime state without leaking broker exception text."""
+    if isinstance(exc, ValueError):
+        return (
+            "Broker data or account configuration was invalid; reconnect Kite and "
+            "verify the linked account before retrying."
+        )
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
+        return "Broker connection failed; reconnect Kite and retry."
+    return "Order Execution could not reconcile this account; check server logs and retry."
+
+
 def _is_order_session_open() -> bool:
     current = now_ist()
     if not is_trading_day(current):
@@ -270,7 +282,7 @@ class OrderExecutionRuntime:
             except Exception as exc:
                 logger.exception("Could not reconcile Order Execution account %s", owner_id)
                 await self._set_degraded(
-                    owner_id, ("kill_switch", "auto_rm"), type(exc).__name__
+                    owner_id, ("kill_switch", "auto_rm"), runtime_error_message(exc)
                 )
 
     async def _acquire_lease(self, owner_id: str) -> bool:
@@ -424,7 +436,7 @@ class OrderExecutionRuntime:
         try:
             ticker.connect(threaded=True)
         except Exception as exc:
-            await self._set_degraded(owner_id, enabled_features, type(exc).__name__)
+            await self._set_degraded(owner_id, enabled_features, runtime_error_message(exc))
             await self._stop_monitor(owner_id)
             raise
 
@@ -491,9 +503,10 @@ class OrderExecutionRuntime:
                 raise
             except Exception as exc:
                 logger.exception("Order Execution event processing failed for %s", owner_id)
-                await self._set_broker(owner_id, True, "DEGRADED", type(exc).__name__)
+                detail = runtime_error_message(exc)
+                await self._set_broker(owner_id, True, "DEGRADED", detail)
                 await self._set_degraded(
-                    owner_id, ("kill_switch", "auto_rm"), type(exc).__name__
+                    owner_id, ("kill_switch", "auto_rm"), detail
                 )
 
     async def _reconcile_account(self, monitor: _AccountMonitor) -> None:

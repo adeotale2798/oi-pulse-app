@@ -4,6 +4,16 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.27",
+    date: "2026-11-24",
+    user: [
+      "Kill Switch and Auto RM now explain broker/configuration failures instead of showing the raw `ValueError` label.",
+    ],
+    admin: [
+      "Runtime status messages remain safe and actionable; the full exception traceback is still written to server logs for diagnosis.",
+    ],
+  },
+  {
     version: "24.26",
     date: "2026-11-24",
     user: [
