@@ -142,6 +142,45 @@ def test_order_execution_reconciliation_health_marks_stale_and_fresh_timestamps(
 
 
 @pytest.mark.asyncio
+async def test_feature_visibility_uses_authenticated_role_not_opaque_owner_scope(monkeypatch):
+    states = _AccountCollection()
+    monkeypatch.setattr(server, "db", SimpleNamespace(order_execution_states=states))
+    monkeypatch.setattr(server, "order_execution_runtime", None)
+    global_settings = normalize_global_settings(deepcopy(DEFAULT_GLOBAL_SETTINGS))
+    admin_owner_id = order_execution_scope_id("admin", "KITE-ADMIN")
+    admin_account = await server._order_execution_feature_response(
+        admin_owner_id,
+        "kill_switch",
+        global_settings,
+        deepcopy(DEFAULT_ACCOUNT_SETTINGS),
+        "admin",
+    )
+    assert admin_owner_id != "admin"
+    assert admin_account["available"] is True
+
+    member_owner_id = order_execution_scope_id("member:user-a", "KITE-MEMBER")
+    member_account = await server._order_execution_feature_response(
+        member_owner_id,
+        "kill_switch",
+        global_settings,
+        deepcopy(DEFAULT_ACCOUNT_SETTINGS),
+        "member",
+    )
+    assert member_account["available"] is False
+
+    global_settings["public_rollout_enabled"] = True
+    global_settings["availability"]["kill_switch"]["public"] = True
+    public_member_account = await server._order_execution_feature_response(
+        member_owner_id,
+        "kill_switch",
+        global_settings,
+        deepcopy(DEFAULT_ACCOUNT_SETTINGS),
+        "member",
+    )
+    assert public_member_account["available"] is True
+
+
+@pytest.mark.asyncio
 async def test_three_users_keep_persistent_settings_and_broker_scopes_separate(monkeypatch):
     collection = _AccountCollection()
     monkeypatch.setattr(server, "db", SimpleNamespace(order_execution_accounts=collection))

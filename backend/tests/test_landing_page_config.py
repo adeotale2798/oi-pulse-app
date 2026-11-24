@@ -119,6 +119,7 @@ def test_guest_login_setting_is_persisted_and_defaults_to_disabled(monkeypatch):
         return settings.saved
 
     monkeypatch.setattr(server, "_load_platform_config", load_config)
+    monkeypatch.setattr(server, "_load_admin_platform_config", load_config)
     assert asyncio.run(server._get_guest_login_enabled()) is False
     assert asyncio.run(server.admin_platform_config_get(_admin=True))["guest_login_enabled"] is False
 
@@ -146,6 +147,7 @@ def test_public_entry_timeout_setting_is_admin_configured_and_publicly_minimal(m
         return settings.saved
 
     monkeypatch.setattr(server, "_load_platform_config", load_config)
+    monkeypatch.setattr(server, "_load_admin_platform_config", load_config)
     assert server._public_entry_auth_timeout_seconds({}) == 10
     assert server._public_entry_auth_timeout_seconds({
         "public_entry_auth_timeout_seconds": True,
@@ -375,6 +377,7 @@ def test_partial_landing_config_save_preserves_more_info_setting(monkeypatch, st
         return {"landing_page": landing_page}
 
     monkeypatch.setattr(server, "_load_platform_config", configured_platform)
+    monkeypatch.setattr(server, "_load_admin_platform_config", configured_platform)
     asyncio.run(server.admin_platform_config_set({
         "landing_page": {"sections": {"pricing": True}},
     }, _admin=True))

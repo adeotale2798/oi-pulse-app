@@ -74,6 +74,7 @@ import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { fetchOIChange, fetchAlerts, clearAlerts, fetchStatus, fetchVRP, fetchTickers, fetchConfig, invalidateConfigCache, api, completeUserKiteSession, userKiteLoginUrl, userKiteStatus, prefetchStraddleHistory } from "@/lib/api";
+import { isAuthStateUsable } from "@/lib/authBoot";
 import { friendlyKiteConnectError } from "@/lib/kiteConnectError";
 import { brokerSafeText } from "@/lib/brokerCopy";
 import { safeHttpUrl } from "@/lib/safeUrl";
@@ -1927,6 +1928,7 @@ export default function Dashboard({ demoMode = false }) {
       try {
         const { data } = await api.get("/auth/state");
         if (cancelled) return;
+        if (!isAuthStateUsable(data)) return;
         setAuthState(data);
         try {
           window.dispatchEvent(new CustomEvent("oi-admin-auth-state", { detail: data }));
@@ -1934,7 +1936,7 @@ export default function Dashboard({ demoMode = false }) {
       } catch (_) { /* ignore */ }
     };
     const onState = (e) => {
-      if (!cancelled && e?.detail) setAuthState(e.detail);
+      if (!cancelled && isAuthStateUsable(e?.detail)) setAuthState(e.detail);
     };
     window.addEventListener("oi-admin-auth-state", onState);
     try {

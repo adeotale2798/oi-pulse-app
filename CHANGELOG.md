@@ -1,5 +1,31 @@
 # Changelog
 
+## V24.26 — 2026-11-24
+
+Stop the public maintenance screen from requesting protected NIFTY history.
+Use the existing sanitized public preview endpoint for its latest snapshot and
+keep live ticker updates limited to the current session.
+
+## V24.25 — 2026-11-24
+
+Prevent Admin Settings from displaying defaults or overwriting saved provider
+configuration when the platform-settings database read is unavailable. Admin
+configuration reads and writes now return a retryable service error on database
+outages.
+
+## V24.24 — 2026-11-24
+
+Prevent transient Admin-session database failures from being treated as an
+invalid login. Keep the verified Admin dashboard role stable while auth state
+is temporarily unavailable, return a retryable service error for protected
+Admin requests, and preserve the session token for retry.
+
+## V24.23 — 2026-11-24
+
+Fix Admin Kill Switch / Auto RM availability being evaluated as Public. Keep
+the authenticated role separate from the opaque account-scoped owner ID, so
+Admin controls remain available when Public rollout is off.
+
 ## V24.22 — 2026-11-24
 
 Explain why Admin Kill Switch / Auto RM controls are unavailable when the

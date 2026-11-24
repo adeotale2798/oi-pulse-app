@@ -1,4 +1,5 @@
 import {
+  isAuthStateUsable,
   loadPublicEntryAuthState,
   normalizePublicEntryAuthTimeout,
   PUBLIC_ENTRY_AUTH_TIMEOUT_DEFAULT_SECONDS,
@@ -7,6 +8,13 @@ import {
 describe("public entry auth timeout", () => {
   beforeEach(() => {
     jest.useFakeTimers();
+  });
+
+  it("distinguishes an unavailable auth service from an authoritative public role", () => {
+    expect(isAuthStateUsable({ auth_unavailable: true, is_admin: false })).toBe(false);
+    expect(isAuthStateUsable({ auth_unavailable: false, is_admin: false })).toBe(true);
+    expect(isAuthStateUsable({ is_admin: true })).toBe(true);
+    expect(isAuthStateUsable(null)).toBe(false);
   });
 
   afterEach(() => {

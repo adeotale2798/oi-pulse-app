@@ -15,6 +15,7 @@ import { INDEX_SHORT, INDEX_STEP, INDEX_DOT, usesIndexOverflow } from "@/lib/uni
 import { pickIndexLtp } from "@/lib/indexQuotes";
 import { annotateExpiries } from "@/lib/expiryKind";
 import { indicativeChangePct as getIndicativeChangePct } from "@/lib/casIepPopup";
+import { isAuthStateUsable } from "@/lib/authBoot";
 
 const INDEX_THEME = {
   NIFTY: {
@@ -267,6 +268,7 @@ export default function Sidebar({
         try {
           const { data } = await api.get('/auth/state');
           if (!alive) return;
+          if (!isAuthStateUsable(data)) return;
           const admin = Boolean(data?.is_admin) && !data?.is_guest;
           setIsAdmin(admin);
           if (admin) setIsEditing(!text);
@@ -283,7 +285,7 @@ export default function Sidebar({
     const onState = (e) => {
       if (!alive) return;
       const data = e?.detail;
-      if (data && typeof data.is_admin === "boolean") {
+      if (data && isAuthStateUsable(data) && typeof data.is_admin === "boolean") {
         const admin = Boolean(data.is_admin) && !data.is_guest;
         setIsAdmin(admin);
       }

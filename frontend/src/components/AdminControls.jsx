@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useId } from "react";
 import { api, clearAdminAuth } from "@/lib/api";
+import { isAuthStateUsable } from "@/lib/authBoot";
 import useQuiescentAwarePolling from "@/hooks/useQuiescentAwarePolling";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -89,6 +90,7 @@ export default function AdminControls({
   const refresh = useCallback(async () => {
     try {
       const { data } = await api.get("/auth/state");
+      if (!isAuthStateUsable(data)) return;
       setState(data);
       broadcastAdminState(data);
     } catch (_) {
@@ -119,7 +121,13 @@ export default function AdminControls({
 
   useEffect(() => {
     const onState = (e) => {
-      if (e?.detail && typeof e.detail === "object") setState(e.detail);
+      if (
+        e?.detail
+        && typeof e.detail === "object"
+        && isAuthStateUsable(e.detail)
+      ) {
+        setState(e.detail);
+      }
     };
     window.addEventListener("oi-admin-auth-state", onState);
     return () => window.removeEventListener("oi-admin-auth-state", onState);

@@ -6,15 +6,16 @@ import { toast } from "sonner";
 
 jest.mock("react-router-dom", () => {
   const ReactModule = require("react");
-  const navigate = jest.fn();
   return {
     Link: ({ to, children, ...props }) => ReactModule.createElement("a", { href: to, ...props }, children),
-    useNavigate: () => navigate,
+    useNavigate: () => mockNavigate,
   };
 });
 
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 jest.mock("@/lib/api", () => ({ api: { get: jest.fn(), post: jest.fn() } }));
+
+const mockNavigate = jest.fn();
 
 describe("Admin guest sign-in setting", () => {
   let container;
@@ -27,6 +28,7 @@ describe("Admin guest sign-in setting", () => {
     root = createRoot(container);
     api.get.mockReset();
     api.post.mockReset();
+    mockNavigate.mockReset();
     toast.error.mockReset();
     toast.success.mockReset();
   });
@@ -250,6 +252,51 @@ describe("Admin guest sign-in setting", () => {
     expect(api.get.mock.calls.filter(([path]) => path === "/admin/platform/config")).toHaveLength(2);
     expect(container.querySelector('[data-testid="admin-settings-load-error"]')).toBeNull();
     expect(container.textContent).toContain("Admin Settings");
+  });
+
+  it("keeps the settings page and reports a temporary Admin auth outage on save", async () => {
+    api.get.mockResolvedValue({ data: { brokers: [] } });
+    api.post.mockRejectedValue({
+      response: {
+        status: 503,
+        data: { detail: "Admin authentication is temporarily unavailable" },
+      },
+    });
+
+    await act(async () => {
+      root.render(<AdminSettings />);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      Array.from(container.querySelectorAll("button"))
+        .find((button) => button.textContent.includes("Save"))
+        .click();
+      await Promise.resolve();
+    });
+
+    expect(toast.error).toHaveBeenCalledWith("Admin authentication is temporarily unavailable");
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Admin Settings");
+  });
+
+  it("shows a retryable Admin auth outage on settings load instead of navigating to login", async () => {
+    api.get.mockRejectedValue({
+      response: {
+        status: 503,
+        data: { detail: "Admin authentication is temporarily unavailable" },
+      },
+    });
+
+    await act(async () => {
+      root.render(<AdminSettings />);
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="admin-settings-load-error"]').textContent)
+      .toContain("Admin authentication is temporarily unavailable");
+    expect(container.querySelector('[data-testid="admin-settings-retry"]')).not.toBeNull();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it("switches between configuration, Terms, and feedback instead of stacking their panels", async () => {
