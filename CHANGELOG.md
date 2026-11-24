@@ -1,5 +1,11 @@
 # Changelog
 
+## V24.27 — 2026-11-24
+
+Replace the raw `ValueError` shown by Kill Switch and Auto RM runtime status
+with an actionable, non-sensitive broker/configuration message. Keep the full
+exception in server logs for diagnosis.
+
 ## V24.26 — 2026-11-24
 
 Stop the public maintenance screen from requesting protected NIFTY history.
