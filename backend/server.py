@@ -83,6 +83,7 @@ from order_execution import (
     feature_is_available,
     load_account_settings,
     load_global_settings,
+    normalize_runtime_error,
     normalize_account_settings,
     order_execution_hub,
     order_execution_scope_id,
@@ -2451,9 +2452,17 @@ async def admin_list_indices(_admin: bool = Depends(require_admin)):
     from index_registry import bootstrap_registry, public_registry_doc
 
     await bootstrap_registry(db, tracker.settings if tracker else None)
+    enabled_list = list(
+        (tracker.settings.get("enabled_indices") if tracker else None)
+        or (INDEX_CONFIG.keys() if tracker else [])
+    )
+    enabled_indices = set(enabled_list)
     docs = []
     async for d in db.index_registry.find({}).sort("_id", 1):
         row = public_registry_doc(d)
+        if tracker:
+            # The poller's persisted settings determine the live desk; the registry flag can lag a failed update.
+            row["enabled"] = row.get("id") in enabled_indices
         try:
             from universe import is_paused_mcx
             if is_paused_mcx(row.get("id") or d.get("_id"), row):
@@ -2464,7 +2473,7 @@ async def admin_list_indices(_admin: bool = Depends(require_admin)):
     meta = await db.kite_underlyings_meta.find_one({"_id": "sync"})
     return {
         "indices": docs,
-        "enabled": tracker.settings.get("enabled_indices") if tracker else [],
+        "enabled": enabled_list,
         "synced_at": (meta or {}).get("synced_at"),
         "known": list(INDEX_CONFIG.keys()),
         "mcx_desk_on": bool((tracker.settings or {}).get("mcx_desk_on")) if tracker else False,
@@ -2522,7 +2531,16 @@ async def admin_inspect_index(name: str, _admin: bool = Depends(require_admin)):
     rows = await _kite_instrument_rows()
     info = inspect_underlying(rows, name)
     existing = await db.index_registry.find_one({"_id": info["id"]})
-    info["enabled"] = bool(existing and existing.get("enabled"))
+    if tracker:
+        active_indices = {
+            str(index).upper()
+            for index in (
+                (tracker.settings or {}).get("enabled_indices") or INDEX_CONFIG.keys()
+            )
+        }
+        info["enabled"] = str(info.get("id") or "").upper() in active_indices
+    else:
+        info["enabled"] = bool(existing and existing.get("enabled"))
     return info
 
 
@@ -11635,23 +11653,35 @@ async def _order_execution_feature_response(
     global_settings: dict,
     account_settings: dict,
     role: str,
+    state_doc: Optional[dict] = None,
 ) -> dict:
     if db is None:
         raise HTTPException(503, "Database unavailable")
-    try:
-        state_doc = await db.order_execution_states.find_one(
-            {"owner_id": owner_id},
-            {"_id": 0, "features": 1, "broker": 1},
-        )
-    except Exception as exc:
-        logger.exception("Could not load Order Execution status")
-        raise HTTPException(503, "Order Execution status is unavailable") from exc
+    if state_doc is None:
+        try:
+            state_doc = await db.order_execution_states.find_one(
+                {"owner_id": owner_id},
+                {"_id": 0, "features": 1, "broker": 1},
+            )
+        except Exception as exc:
+            logger.exception("Could not load Order Execution status")
+            raise HTTPException(503, "Order Execution status is unavailable") from exc
     state_doc = state_doc or {}
     feature_state = (state_doc.get("features") or {}).get(feature) or {}
     desired = account_settings[feature]
     status = feature_state.get("protection_status")
     reconciliation = _order_execution_reconciliation_health(
         feature_state.get("last_reconciled_at")
+    )
+    raw_feature_error = (
+        None
+        if not desired.get("enabled")
+        else normalize_runtime_error(feature_state.get("error"))
+    )
+    raw_broker_error = (
+        None
+        if not desired.get("enabled")
+        else normalize_runtime_error((state_doc.get("broker") or {}).get("error"))
     )
     if not desired.get("enabled"):
         status = "DISABLED"
@@ -11684,24 +11714,40 @@ async def _order_execution_feature_response(
                 "eligible_segments": global_settings["auto_rm"]["eligible_segments"],
             }
         ),
-        "broker": state_doc.get("broker") or {"connected": False, "status": "DISCONNECTED"},
         "summary": {
-            key: feature_state.get(key)
-            for key in (
-                "last_event_at",
-                "last_reconciled_at",
-                "last_action",
-                "protected_positions",
-                "pending_stop_orders",
-                "rejected_stop_orders",
-                "cancelled_orders",
-                "squared_off_quantity",
-                "average_latency_ms",
-                "recent_latency_ms",
-                "error",
-            )
-            if key in feature_state
+            **{
+                key: feature_state.get(key)
+                for key in (
+                    "last_event_at",
+                    "last_reconciled_at",
+                    "last_action",
+                    "protected_positions",
+                    "pending_stop_orders",
+                    "rejected_stop_orders",
+                    "cancelled_orders",
+                    "squared_off_quantity",
+                    "average_latency_ms",
+                    "recent_latency_ms",
+                )
+                if key in feature_state
+            },
+            **({"error": raw_feature_error} if raw_feature_error else {}),
         },
+        "broker": (
+            {
+                **(state_doc.get("broker") or {"connected": False, "status": "DISCONNECTED"}),
+                "error": raw_broker_error,
+            }
+            if desired.get("enabled")
+            else {
+                **(
+                    (state_doc.get("broker") or {})
+                    if (state_doc.get("broker") or {}).get("status")
+                    else {"connected": False, "status": "DISCONNECTED"}
+                ),
+                "error": None,
+            }
+        ),
         "reconciliation": {
             key: value
             for key, value in reconciliation.items()
@@ -11710,7 +11756,7 @@ async def _order_execution_feature_response(
         "error": (
             order_execution_runtime_error or "Order Execution runtime is unavailable"
             if desired.get("enabled") and order_execution_runtime is None
-            else feature_state.get("error")
+            else raw_feature_error or raw_broker_error
         ),
         "available": feature_is_available(
             feature,
@@ -11789,11 +11835,22 @@ async def admin_order_execution_settings_put(
 
 @api_router.get("/order-execution/status")
 async def order_execution_status(request: Request):
-    identity = await _order_execution_identity(request)
-    global_settings = await _load_order_execution_settings()
+    identity, global_settings = await asyncio.gather(
+        _order_execution_identity(request),
+        _load_order_execution_settings(),
+    )
     account = await _load_order_execution_account(
         identity["owner_id"], global_settings, identity
     )
+    try:
+        # Both feature responses use the same owner-level broker/runtime document.
+        state_doc = await db.order_execution_states.find_one(
+            {"owner_id": identity["owner_id"]},
+            {"_id": 0, "features": 1, "broker": 1},
+        ) or {}
+    except Exception as exc:
+        logger.exception("Could not load Order Execution status")
+        raise HTTPException(503, "Order Execution status is unavailable") from exc
     return {
         "kill_switch": await _order_execution_feature_response(
             identity["owner_id"],
@@ -11801,6 +11858,7 @@ async def order_execution_status(request: Request):
             global_settings,
             account,
             identity["role"],
+            state_doc,
         ),
         "auto_rm": await _order_execution_feature_response(
             identity["owner_id"],
@@ -11808,6 +11866,7 @@ async def order_execution_status(request: Request):
             global_settings,
             account,
             identity["role"],
+            state_doc,
         ),
     }
 

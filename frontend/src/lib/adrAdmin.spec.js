@@ -1,10 +1,17 @@
-import { getAdrPollFeedback, isPositiveAdrThreshold } from "./adrAdmin";
+import { ADR_DAILY_BUDGET_MESSAGE, getAdrPollFeedback, isPositiveAdrThreshold } from "./adrAdmin";
 
 describe("ADR admin feedback and threshold validation", () => {
   it("reports rejected polls as errors instead of success", () => {
     expect(getAdrPollFeedback({ ok: false, reason: "rate_limited" })).toEqual({
       tone: "error",
       message: "ADR poll failed: rate_limited",
+    });
+  });
+
+  it("explains when the shared Twelve Data daily app budget is reached", () => {
+    expect(getAdrPollFeedback({ ok: false, reason: "daily_budget_exhausted" })).toEqual({
+      tone: "error",
+      message: ADR_DAILY_BUDGET_MESSAGE,
     });
   });
 

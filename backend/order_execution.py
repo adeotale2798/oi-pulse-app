@@ -91,6 +91,25 @@ DEFAULT_ACCOUNT_SETTINGS: dict[str, Any] = {
 }
 
 
+def normalize_runtime_error(value: Any) -> str | None:
+    """Replace legacy/raw exception labels stored in Mongo with safe UI text."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.lower() in {"valueerror", "typeerror", "keyerror"}:
+        return (
+            "Broker data or account configuration was invalid; reconnect Kite and "
+            "verify the linked account before retrying."
+        )
+    if text.lower() in {"connectionerror", "timeouterror", "oserror"}:
+        return "Broker connection failed; reconnect Kite and retry."
+    if text.lower() in {"runtimeerror"}:
+        return "Order Execution could not reconcile this account; check server logs and retry."
+    return text[:300]
+
+
 def _is_bool(value: Any) -> TypeGuard[bool]:
     return isinstance(value, bool)
 

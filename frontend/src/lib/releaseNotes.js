@@ -4,6 +4,75 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.33",
+    date: "2026-11-25",
+    user: [
+      "Kill Switch and Auto RM toggles no longer wait for a redundant full status refresh after saving.",
+      "Both protection statuses now load from one shared runtime-state read.",
+    ],
+    admin: [
+      "The toggle PUT response supplies the updated feature state; runtime owner synchronization remains awaited before acknowledging a change.",
+      "Order Execution status loads authentication identity alongside global policy and shares the broker/runtime document across features.",
+    ],
+  },
+  {
+    version: "24.32",
+    date: "2026-11-25",
+    user: [
+      "Disabled indices no longer remain visible on dashboard ticker strips.",
+      "Kill Switch and Auto RM settings open without waiting for activity history or positions to load.",
+    ],
+    admin: [
+      "Index Management now reports the active tracker setting instead of a potentially stale registry flag; stale Admin sessions are refreshed after protected-route 401s.",
+      "Cache the shared instrument map between reconciliations while retaining account-scoped missing-contract refresh.",
+    ],
+  },
+  {
+    version: "24.31",
+    date: "2026-11-25",
+    user: [
+      "Kill Switch and Auto RM settings no longer flash back to a loading screen during live status updates.",
+      "Auto RM refreshes missing option metadata from the connected account's Kite session before leaving an eligible position unresolved.",
+    ],
+    admin: [
+      "Stream updates refresh only status and relevant history/positions; initial settings-load failures now show a retry action.",
+      "Missing contracts are refreshed per account and exchange with a six-hour cache; unresolved metadata still results in DEGRADED and no protection order.",
+    ],
+  },
+  {
+    version: "24.30",
+    date: "2026-11-25",
+    user: [
+      "Kill Switch now stays visibly degraded when an order-specific check fails instead of appearing ACTIVE after general reconciliation.",
+    ],
+    admin: [
+      "Preserve per-order quote/configuration failures through final status calculation and clear the error only after a successful retry.",
+    ],
+  },
+  {
+    version: "24.29",
+    date: "2026-11-25",
+    user: [
+      "Twelve Data quote polling now stops before the app's daily credit budget is exhausted.",
+      "Admin poll and connection checks explain when the shared daily budget has been reached.",
+    ],
+    admin: [
+      "ADR, Global Markets, discovery, and connection checks share a persisted 700-credit UTC-day budget, reserving 100 Free-plan credits for other account use.",
+    ],
+  },
+  {
+    version: "24.28",
+    date: "2026-11-24",
+    user: [
+      "Disabled Kill Switch and Auto RM protections no longer show stale broker `ValueError` messages.",
+      "A broker/configuration failure now provides a reconnect-and-verify Kite account message instead.",
+    ],
+    admin: [
+      "The execution API normalizes legacy exception labels and suppresses stale feature/broker errors when protection is disabled.",
+      "Frontend rendering also normalizes late or cached raw exception labels.",
+    ],
+  },
+  {
     version: "24.27",
     date: "2026-11-24",
     user: [

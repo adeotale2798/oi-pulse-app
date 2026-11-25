@@ -325,12 +325,19 @@ api.interceptors.response.use(
   (err) => {
     if (err?.response?.status === 401) {
       const url = String(err?.config?.url || "");
-      if (!shouldWipeTokensOn401(url)) {
+      const adminEndpoint = url.split("?")[0].includes("/admin/");
+      if (!adminEndpoint && !shouldWipeTokensOn401(url)) {
         return Promise.reject(err);
       }
       try {
         clearAdminAuth({ clearRemember: false });
-        clearGuestAuth();
+        if (adminEndpoint) {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event("oi-admin-session-expired"));
+          }
+        } else {
+          clearGuestAuth();
+        }
       } catch (_) { /* ignore */ }
     }
     return Promise.reject(err);

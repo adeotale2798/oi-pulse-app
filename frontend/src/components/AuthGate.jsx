@@ -204,8 +204,16 @@ export default function AuthGate({ children }) {
     }
   };
 
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+
   useEffect(() => {
     import("@/pages/Dashboard");
+  }, []);
+  useEffect(() => {
+    const handleExpiredAdminSession = () => { void refreshRef.current(); };
+    window.addEventListener("oi-admin-session-expired", handleExpiredAdminSession);
+    return () => window.removeEventListener("oi-admin-session-expired", handleExpiredAdminSession);
   }, []);
   useEffect(() => {
     const failOpen = setTimeout(() => {

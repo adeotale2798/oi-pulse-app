@@ -264,12 +264,14 @@ export default function TickerStrip({ onSelectIndex, activeIndex, spotPrices = {
     });
   }, [tickers, spotPrices]);
 
-  const many = displayTickers.length > INDEX_CHIP_CAP;
-  useDragScroll(scrollerRef, many && (isHeader || isRail));
   const enabledSet = Array.isArray(enabledIndices) && enabledIndices.length
     ? new Set(enabledIndices)
     : null;
-  const indexSelectable = (idx) => !enabledSet || enabledSet.has(idx);
+  const visibleTickers = enabledSet
+    ? displayTickers.filter((ticker) => enabledSet.has(ticker.index))
+    : displayTickers;
+  const many = visibleTickers.length > INDEX_CHIP_CAP;
+  useDragScroll(scrollerRef, many && (isHeader || isRail));
 
   if (loading && !tickers.length) {
     return (
@@ -285,35 +287,28 @@ export default function TickerStrip({ onSelectIndex, activeIndex, spotPrices = {
         className={`flex flex-nowrap items-center gap-0.5 min-w-0 overflow-x-auto overscroll-x-contain oi-hover-scroll ${many ? "snap-x snap-mandatory" : ""}`}
         data-testid="ticker-strip"
       >
-        {displayTickers.map((t) => {
+        {visibleTickers.map((t) => {
           const s = tickerStyle(t.index);
           const up = t.change > 0;
           const flat = Math.abs(t.change) < 0.01 || t.ltp == null || Number(t.ltp) === 0;
           const toneCls = flat ? "text-slate-600 dark:text-slate-300" : up ? "text-emerald-600" : "text-rose-600";
           const isActive = t.index === activeIndex;
-          const selectable = indexSelectable(t.index);
           const shortLabel = s.short;
           const ltpLabel = fmtLtp(t.ltp, 2);
           const Arrow = flat ? Minus : up ? TrendingUp : TrendingDown;
           const regime = describeTickerRegime(t.change_pct, flat, t.prev_close, t.day_high, t.day_low, t.ltp, t.day_open);
-          const Tag = selectable ? "button" : "div";
           return (
             <div
               key={t.index}
               className={`inline-flex items-center gap-0.5 shrink-0 ${many ? "snap-start" : ""}`}
             >
-            <Tag
-              type={selectable ? "button" : undefined}
-              onClick={selectable ? () => onSelectIndex?.(t.index) : undefined}
+            <button
+              type="button"
+              onClick={() => onSelectIndex?.(t.index)}
               data-testid={`ticker-${t.index}`}
-              aria-disabled={selectable ? undefined : "true"}
-            title={selectable
-              ? `Prev close ${fmtNum(t.prev_close)} · O ${fmtNum(t.day_open)} · H ${fmtNum(t.day_high)} · L ${fmtNum(t.day_low)}`
-              : `${s.label} is on the quote strip but not enabled for the desk`}
+              title={`Prev close ${fmtNum(t.prev_close)} · O ${fmtNum(t.day_open)} · H ${fmtNum(t.day_high)} · L ${fmtNum(t.day_low)}`}
               className={`inline-flex items-center gap-1 h-6 px-1.5 rounded-sm border text-[11px] tabular-nums transition-colors ${
-                !selectable
-                  ? "border-transparent"
-                  : isActive
+                isActive
                   ? `${s.selectedBorder} border-2 bg-white shadow-sm dark:bg-slate-900`
                   : "border-transparent hover:border-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               }`}
@@ -338,7 +333,7 @@ export default function TickerStrip({ onSelectIndex, activeIndex, spotPrices = {
                   ? "(0.00%)"
                   : `(${t.change_pct > 0 ? "+" : ""}${fmtNum(t.change_pct, 2)}%)`}
               </span>
-            </Tag>
+            </button>
               <div className={`inline-flex items-center gap-1 h-6 rounded-full border px-1.5 text-[9px] font-bold uppercase tracking-wide whitespace-nowrap ${tickerRegimeChipClass(regime.key)}`}>
                 <span>{regime.label}</span>
                 <InfoTip
@@ -370,7 +365,7 @@ export default function TickerStrip({ onSelectIndex, activeIndex, spotPrices = {
 
   return (
     <div ref={isHeader ? scrollerRef : undefined} className={stripClass} data-testid="ticker-strip">
-      {displayTickers.map((t) => {
+      {visibleTickers.map((t) => {
         const s = tickerStyle(t.index);
         const up = t.change > 0;
         const flat = Math.abs(t.change) < 0.01 || t.ltp == null || Number(t.ltp) === 0;
@@ -391,10 +386,8 @@ export default function TickerStrip({ onSelectIndex, activeIndex, spotPrices = {
         const shortLabel = String(s.short || s.label || "INDEX").toUpperCase();
         const useCompact = dense || isHeader;
         const ltpLabel = fmtLtp(t.ltp, 2);
-        const selectable = indexSelectable(t.index);
         const regime = describeTickerRegime(t.change_pct, flat, t.prev_close, t.day_high, t.day_low, t.ltp, t.day_open);
         const regimeLabel = regime.label;
-        const TileTag = selectable ? "button" : "div";
         return (
           <div
             key={t.index}
@@ -404,19 +397,16 @@ export default function TickerStrip({ onSelectIndex, activeIndex, spotPrices = {
                 : dense
                   ? "px-1.5 py-1.5"
                   : "px-3 py-2 w-full md:w-auto md:min-w-[140px] md:flex-none"
-            } ${isActive && selectable ? "shadow-md" : ""} ${isHeader ? "rounded-xl" : "rounded-lg"}`}
+            } ${isActive ? "shadow-md" : ""} ${isHeader ? "rounded-xl" : "rounded-lg"}`}
           >
-          <TileTag
-            type={selectable ? "button" : undefined}
-            onClick={selectable ? () => onSelectIndex?.(t.index) : undefined}
+          <button
+            type="button"
+            onClick={() => onSelectIndex?.(t.index)}
             data-testid={`ticker-${t.index}`}
-            aria-disabled={selectable ? undefined : "true"}
             className={`w-full text-left ${
               isHeader ? "px-2 py-1.5" : ""
-            } ${selectable ? "hover:brightness-[0.99] transition-all" : ""}`}
-            title={selectable
-              ? `Prev close ${fmtNum(t.prev_close)} · O ${fmtNum(t.day_open)} · H ${fmtNum(t.day_high)} · L ${fmtNum(t.day_low)}`
-              : `${s.label} is on the quote strip but not enabled for the desk`}
+            } hover:brightness-[0.99] transition-all`}
+            title={`Prev close ${fmtNum(t.prev_close)} · O ${fmtNum(t.day_open)} · H ${fmtNum(t.day_high)} · L ${fmtNum(t.day_low)}`}
           >
             <div className={`flex items-center justify-between gap-1 uppercase tracking-wide font-semibold ${tones.label || ""} ${
               isHeader ? "text-[10px]" : useCompact ? "text-[9px] tracking-widest font-semibold gap-0.5" : "text-[9px] tracking-widest font-semibold gap-3"
@@ -453,7 +443,7 @@ export default function TickerStrip({ onSelectIndex, activeIndex, spotPrices = {
                 </span>
               </div>
             </div>
-          </TileTag>
+          </button>
             {isHeader && (
               <div className="flex items-center gap-1 px-2 pb-1.5">
                 <span

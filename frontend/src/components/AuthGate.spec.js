@@ -128,6 +128,31 @@ describe("AuthGate disabled-plan access", () => {
     expect(container.querySelector("[data-testid='member-dashboard']")).not.toBeNull();
   });
 
+  it("refreshes auth state immediately after a protected Admin request returns 401", async () => {
+    let authStateReads = 0;
+    api.get.mockImplementation((path) => {
+      if (path === "/auth/state") {
+        authStateReads += 1;
+        return Promise.resolve({ data: { is_admin: true, is_guest: false, is_member: false } });
+      }
+      if (path === "/legal/terms") return Promise.resolve({ data: { revision: "2026-11-23" } });
+      return Promise.resolve({ data: { accepted: true, has_previous_acceptance: true } });
+    });
+
+    await act(async () => {
+      root.render(<AuthGate><div data-testid="admin-dashboard">Admin desk</div></AuthGate>);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const readsBeforeExpiredSession = authStateReads;
+
+    await act(async () => {
+      window.dispatchEvent(new Event("oi-admin-session-expired"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(authStateReads).toBe(readsBeforeExpiredSession + 1);
+  });
+
   it("keeps the last verified Admin view when auth state reports a temporary outage", async () => {
     window.__oi_last_auth_state = {
       requires_login: false,

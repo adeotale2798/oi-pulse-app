@@ -380,7 +380,12 @@ async def poll_next(db) -> None:
             except (TypeError, ValueError):
                 pass
         key = adr._api_key_from_doc(await adr.load_prefs(db))
-        quotes, error = await adr.fetch_quotes(key, [(item["id"], item["providerSymbol"], item["exchange"])], source="global_market")
+        quotes, error = await adr.fetch_quotes(
+            key,
+            [(item["id"], item["providerSymbol"], item["exchange"])],
+            source="global_market",
+            db=db,
+        )
         quote = quotes.get(item["id"].upper())
         if db is not None:
             if quote:

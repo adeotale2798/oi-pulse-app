@@ -14,6 +14,8 @@ from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
+from pymongo import ReturnDocument
+
 from error_log import record_error, redact
 
 logger = logging.getLogger(__name__)
@@ -42,8 +44,9 @@ MIN_POLL_SECONDS = 600
 # Twelve Data Basic 8: 8 API credits / minute, 800 / day. /quote is 1 credit per symbol.
 # A comma-batch of 8 symbols still spends 8 credits in one second (dashboard "minutely max").
 TD_CREDITS_PER_MINUTE = 8
-# Keep one credit in reserve for provider-side rounding and the shared
-# Global Markets poller.
+# Reserve 100 of the Free plan's 800 daily credits for provider-side or external use.
+TD_CREDITS_PER_DAY = 700
+# Leave margin inside the rolling minute limit for provider-side/account traffic.
 TD_CREDIT_GAP_S = 8.5
 TD_RATE_LIMIT_BACKOFF_S = 90
 DEFAULT_LARGE_MOVE = 5.0
@@ -90,6 +93,8 @@ _last_quote_credit_at = 0.0
 _rate_limited_until = 0.0
 _td_credit_times = deque()
 _td_credit_lock = None
+_td_daily_credit_day = None
+_td_daily_credits = 0
 
 
 def _now_utc() -> datetime:
@@ -566,8 +571,42 @@ def rate_limit_wait_s(until_mono: float, now_mono: float) -> float:
     return max(0.0, until_mono - now_mono)
 
 
-async def _consume_td_credit() -> None:
-    """Serialize Twelve Data calls within the Basic plan's rolling quota."""
+async def _reserve_daily_td_credit(db: Any = None) -> bool:
+    """Reserve one shared app credit, persisted across workers and restarts."""
+    global _td_daily_credit_day, _td_daily_credits
+    today = _now_utc().date().isoformat()
+    if db is None:
+        if _td_daily_credit_day != today:
+            _td_daily_credit_day = today
+            _td_daily_credits = 0
+        if _td_daily_credits >= TD_CREDITS_PER_DAY:
+            return False
+        _td_daily_credits += 1
+        return True
+
+    state_id = f"twelve_data_credit_budget:{today}"
+    state = await db[STATE_COL].find_one_and_update(
+        {"_id": state_id},
+        {
+            "$inc": {"credits": 1},
+            "$setOnInsert": {"date": today, "budget": TD_CREDITS_PER_DAY},
+        },
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    if not state:
+        raise RuntimeError("Could not reserve Twelve Data daily credit")
+    if int(state.get("credits") or 0) <= TD_CREDITS_PER_DAY:
+        return True
+
+    # The atomic increment can briefly cross the cap when workers race; undo
+    # every rejected reservation so no provider request is made over budget.
+    await db[STATE_COL].update_one({"_id": state_id}, {"$inc": {"credits": -1}})
+    return False
+
+
+async def _consume_td_credit(db: Any = None) -> bool:
+    """Serialize Twelve Data requests under shared minute and daily budgets."""
     global _last_quote_credit_at, _rate_limited_until, _td_credit_lock
     if _td_credit_lock is None:
         _td_credit_lock = asyncio.Lock()
@@ -581,10 +620,12 @@ async def _consume_td_credit() -> None:
             window = max(0.0, 60.0 - (now - _td_credit_times[0])) if len(_td_credit_times) >= TD_CREDITS_PER_MINUTE else 0.0
             wait = max(backoff, gap, window)
             if wait <= 0:
+                if not await _reserve_daily_td_credit(db):
+                    return False
                 stamp = time.monotonic()
                 _td_credit_times.append(stamp)
                 _last_quote_credit_at = stamp
-                return
+                return True
             await asyncio.sleep(wait)
 
 
@@ -593,7 +634,13 @@ def mark_twelve_data_rate_limited(seconds: float = TD_RATE_LIMIT_BACKOFF_S) -> N
     _rate_limited_until = time.monotonic() + max(30.0, float(seconds))
 
 
-async def fetch_quotes(api_key: str, specs: List[Any], *, source: str = "adr") -> Tuple[Dict[str, Dict[str, Any]], Optional[str]]:
+async def fetch_quotes(
+    api_key: str,
+    specs: List[Any],
+    *,
+    source: str = "adr",
+    db: Any = None,
+) -> Tuple[Dict[str, Dict[str, Any]], Optional[str]]:
     if not api_key:
         return {}, "not_configured"
     if not specs:
@@ -614,7 +661,8 @@ async def fetch_quotes(api_key: str, specs: List[Any], *, source: str = "adr") -
         if not td or td in seen:
             continue
         seen.append(td)
-        await _consume_td_credit()
+        if not await _consume_td_credit(db):
+            return out, "daily_budget_exhausted"
         params: Dict[str, Any] = {"symbol": td, "apikey": api_key}
         if exch:
             params["exchange"] = exch
@@ -669,10 +717,10 @@ async def fetch_quotes(api_key: str, specs: List[Any], *, source: str = "adr") -
     return out, err
 
 
-async def test_connection(api_key: str) -> Dict[str, Any]:
+async def test_connection(api_key: str, db: Any = None) -> Dict[str, Any]:
     if not api_key:
         return {"ok": False, "error": "Not configured"}
-    quotes, err = await fetch_quotes(api_key, ["INFY"])
+    quotes, err = await fetch_quotes(api_key, ["INFY"], db=db)
     if quotes.get("INFY"):
         return {"ok": True, "symbol": "INFY", "last": quotes["INFY"].get("last_price")}
     return {"ok": False, "error": err or "Connection Failed"}
@@ -683,8 +731,15 @@ async def discover_and_seed(db, api_key: str) -> int:
     added = await seed_universe(db)
     if not api_key or db is None:
         return added
+    if not await _consume_td_credit(db):
+        await record_error(
+            source="adr",
+            message="Twelve Data daily app budget exhausted; discovery request skipped",
+            path="/stocks",
+            kind="DailyBudget",
+        )
+        return added
     try:
-        await _consume_td_credit()
         r = await _http_get(STOCKS_URL, {"type": "American Depositary Receipt", "apikey": api_key}, timeout=25.0)
         if r.status_code != 200:
             return added
@@ -939,7 +994,7 @@ async def poll_once(db, *, reason: str = "interval") -> Dict[str, Any]:
     if not items:
         return {"ok": True, "reason": "markets_closed", "stored": 0, "failed": 0, "error": None}
     specs = [quote_spec(c) for c in items]
-    quotes, err = await fetch_quotes(key, specs)
+    quotes, err = await fetch_quotes(key, specs, db=db)
     stored = 0
     failed = 0
     for cfg in items:

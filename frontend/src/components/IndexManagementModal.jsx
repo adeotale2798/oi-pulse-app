@@ -152,7 +152,7 @@ export default function IndexManagementModal({ open, onOpenChange, onChanged }) 
             <AdminDialogNavigation />
           </DialogTitle>
           <DialogDescription className="text-[11px] text-slate-500">
-            Discover broker F&amp;O instruments, then Enable or Disable. NIFTY / SENSEX / BANKNIFTY stay on the desk.
+            Discover broker F&amp;O instruments, then Enable or Disable indices on the desk.
             {mcxOn
               ? " MCX on: Enable Crude/Gold/Silver/NG to poll that name only."
               : " MCX off: no commodity OI, quotes, or chips."}

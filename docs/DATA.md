@@ -7,7 +7,7 @@ Primary database name comes from `DB_NAME` (env). Key collections:
 | Collection | Purpose |
 |------------|---------|
 | `oi_snapshots` | Strike-level OI ticks per index/expiry/timestamp (unique compound index) |
-| `index_registry` | Admin-enabled underlyings (bootstrap NIFTY/SENSEX/BANKNIFTY). Disable hides from the desk; snapshots stay |
+| `index_registry` | Underlying metadata and Admin enable/disable audit state (bootstrap NIFTY/SENSEX/BANKNIFTY); active desk membership is read from `settings.enabled_indices`, so a stale registry flag cannot keep a disabled index on the desk. Disable hides it from the desk; snapshots stay |
 | `kite_underlyings` | Compact search cache from the daily Kite instruments dump |
 | `admin_audit` | Admin enable/disable (and similar) with previous/new state |
 | `alerts` | Shared server-side OI reversal / pressure alerts; prior-day records are removed at 09:00 IST |
@@ -21,6 +21,7 @@ Primary database name comes from `DB_NAME` (env). Key collections:
 | `adr_universe` | Admin-editable Indian ADR list (company, NSE symbol, US ticker, sector, ratio) |
 | `adr_observations` | Twelve Data quote snapshots (time series; pruned with snapshot retention, latest kept) |
 | `adr_latest` | Last successful observation per ADR (survives a failed poll) |
+| `adr_poll_state` | ADR poll state and the shared per-UTC-day Twelve Data app-credit counter |
 | `desk_ai_providers` | Vaulted OpenAI-compatible Desk AI keys (`key_enc`); `_id`/`id` plus `_active` pointer |
 | `mi_sources` | Admin Market Intelligence sources (RSS/API/Firecrawl); secrets encrypted. The ingest worker also maintains three public, index-specific Google News RSS searches for material events affecting the 12 highest-weight uploaded constituents per index, preserving admin-edited URLs and source enablement. |
 | `mi_articles` | Normalized scored news; rolling calendar-day retention. Index exposure and exact-company matches against today's NSE-scheduled quarterly results are calculated on read from these retained clusters, `index_constituents`, and `nse_events`; they are not separately persisted. Missing matches mean no related story was found in the current feed, not that no result was published. |

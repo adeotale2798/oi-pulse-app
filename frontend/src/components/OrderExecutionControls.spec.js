@@ -148,7 +148,12 @@ describe("OrderExecutionControls", () => {
       }
       return { data: {} };
     });
-    api.put.mockResolvedValue({ data: {} });
+    api.put.mockResolvedValue({ data: {
+      available: true,
+      settings: { ...killSwitchSettings, enabled: true },
+      status: "STARTING",
+      broker: { connected: false, status: "DISCONNECTED" },
+    } });
     const originalConfirm = window.confirm;
     window.confirm = jest.fn(() => true);
 
@@ -171,6 +176,7 @@ describe("OrderExecutionControls", () => {
       confirm_live: false,
       confirm_adopt_existing: false,
     });
+    expect(api.get.mock.calls.filter(([path]) => path === "/order-execution/status")).toHaveLength(1);
     expect(container.querySelector('[role="dialog"]')).toBeNull();
 
     await act(async () => {
@@ -190,6 +196,57 @@ describe("OrderExecutionControls", () => {
     expect(dialog.textContent).toContain("would qualify");
     expect(dialog.textContent).toContain("NIFTY-SAMPLE-24200-PE");
     expect(dialog.textContent).toContain("would not qualify");
+  });
+
+  it("shows status-provided settings while history is still loading", async () => {
+    const settings = {
+      enabled: false,
+      mode: "monitor",
+      atm_exclusion_percentage: 0.5,
+      indices: { NIFTY: true },
+      additional_indices: [],
+      order_types: ["MARKET", "LIMIT"],
+      cancel_pending_buy_orders: true,
+      square_off_partially_filled_buys: true,
+      allowlisted_symbols: [],
+      allowlisted_tags: [],
+      session_restriction: { enabled: false, start: "09:15", end: "15:30" },
+    };
+    let resolveHistory;
+    api.get.mockImplementation((path) => {
+      if (path === "/order-execution/status") return Promise.resolve({ data: {
+        kill_switch: {
+          available: true,
+          settings,
+          status: "DISABLED",
+          broker: { connected: false, status: "DISCONNECTED" },
+        },
+        auto_rm: { available: false, settings: { enabled: false }, status: "DISABLED" },
+      } });
+      if (path === "/order-execution/kill-switch/history") {
+        return new Promise((resolve) => { resolveHistory = resolve; });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    await act(async () => {
+      root.render(<OrderExecutionControls />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      container.querySelector('[data-testid="order-execution-open-kill_switch"]').click();
+      await Promise.resolve();
+    });
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog.textContent).toContain("ATM exclusion (%)");
+    expect(dialog.textContent).not.toContain("Loading account settings");
+    expect(api.get).not.toHaveBeenCalledWith("/order-execution/kill-switch");
+
+    await act(async () => {
+      resolveHistory({ data: { events: [] } });
+      await Promise.resolve();
+    });
   });
 
   it("explains monitor versus live mode and shows Kite setup details to available users", async () => {
@@ -307,6 +364,44 @@ describe("OrderExecutionControls", () => {
     expect(document.body.textContent).toContain("does not automatically exit positions at day end");
   });
 
+  it("does not render a raw ValueError from stale broker runtime state", async () => {
+    const settings = {
+      enabled: true,
+      mode: "monitor",
+    };
+    api.get.mockImplementation((path) => {
+      if (path === "/order-execution/status") return Promise.resolve({ data: {
+        kill_switch: {
+          available: true,
+          live_execution_available: false,
+          settings,
+          status: "DEGRADED",
+          broker: { connected: false, status: "DISCONNECTED", error: "ValueError" },
+          summary: { error: "ValueError" },
+          reconciliation: { reconciliation_stale: true },
+        },
+        auto_rm: { available: false, settings: { enabled: false }, status: "DISABLED" },
+      } });
+      if (path === "/order-execution/kill-switch") return Promise.resolve({
+        data: { settings: { ...settings, atm_exclusion_percentage: 0.5, indices: { NIFTY: true, BANKNIFTY: true, SENSEX: true }, additional_indices: [], order_types: ["MARKET"], cancel_pending_buy_orders: true, square_off_partially_filled_buys: true, allowlisted_symbols: [], allowlisted_tags: [], session_restriction: { enabled: false, start: "09:15", end: "15:30" } } },
+      });
+      if (path === "/order-execution/kill-switch/history") return Promise.resolve({ data: { events: [] } });
+      return Promise.resolve({ data: {} });
+    });
+
+    await act(async () => {
+      root.render(<OrderExecutionControls />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      container.querySelector('[data-testid="order-execution-open-kill_switch"]').click();
+      await Promise.resolve();
+    });
+
+    expect(document.body.textContent).not.toContain("ValueError");
+    expect(document.body.textContent).toContain("reconnect Kite");
+  });
+
   it("shows WebSocket connectivity separately from degraded broker reconciliation", async () => {
     const settings = {
       enabled: true,
@@ -358,7 +453,7 @@ describe("OrderExecutionControls", () => {
     expect(document.body.querySelector('[data-testid="order-execution-reconciliation-status"]').textContent)
       .toContain("DEGRADED");
     expect(document.body.textContent).toContain("Last successful reconciliation");
-    expect(document.body.textContent).toContain("ConnectionError");
+    expect(document.body.textContent).toContain("Broker connection failed; reconnect Kite and retry.");
 
     await act(async () => {
       container.querySelector('[data-testid="order-execution-info-kill_switch"]').click();
@@ -366,6 +461,132 @@ describe("OrderExecutionControls", () => {
     expect(document.body.textContent).toContain(
       "Kite WebSocket is connected, but broker reconciliation is degraded or stale",
     );
+  });
+
+  it("keeps Auto RM settings visible during streamed status refreshes", async () => {
+    const settings = {
+      enabled: true,
+      mode: "monitor",
+      multiplier: 2,
+      additional_premium: 0,
+      segments: ["BFO-OPT"],
+      eligible_exchanges: ["BFO"],
+      option_types: ["CE", "PE"],
+      adopt_existing_positions: true,
+      order_type: "SL",
+      limit_offset_ticks: 1,
+      rejection_behavior: "degraded",
+      connectivity_behavior: "degraded",
+    };
+    let socket;
+    let positionCalls = 0;
+    let resolveRefresh;
+    api.get.mockImplementation((path) => {
+      if (path === "/order-execution/status") return Promise.resolve({ data: {
+        kill_switch: { available: false, settings: { enabled: false }, status: "DISABLED" },
+        auto_rm: {
+          available: true,
+          settings,
+          status: "MONITORING",
+          broker: { connected: true, status: "CONNECTED" },
+        },
+      } });
+      if (path === "/order-execution/auto-rm") return Promise.resolve({ data: { settings } });
+      if (path === "/order-execution/auto-rm/history") return Promise.resolve({ data: { events: [] } });
+      if (path === "/order-execution/auto-rm/positions") {
+        positionCalls += 1;
+        if (positionCalls === 1) return Promise.resolve({ data: { positions: [], pending_sell_orders: [] } });
+        return new Promise((resolve) => {
+          resolveRefresh = resolve;
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    api.post.mockResolvedValue({ data: { token: "fake-stream-token" } });
+    global.WebSocket = class {
+      constructor() {
+        socket = this;
+      }
+      close() {}
+    };
+
+    await act(async () => {
+      root.render(<OrderExecutionControls />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      container.querySelector('[data-testid="order-execution-open-auto_rm"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(typeof socket.onmessage).toBe("function");
+    await act(async () => {
+      socket.onmessage({ data: JSON.stringify({ type: "status", feature: "auto_rm" }) });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(positionCalls).toBe(2);
+    expect(document.body.textContent).toContain("Stop-loss multiplier");
+    expect(document.body.textContent).not.toContain("Loading account settings");
+
+    await act(async () => {
+      resolveRefresh({ data: { positions: [], pending_sell_orders: [] } });
+      await Promise.resolve();
+    });
+  });
+
+  it("shows a retry instead of remaining on loading when account settings fail to load", async () => {
+    const settings = {
+      enabled: false,
+      mode: "monitor",
+      multiplier: 2,
+      additional_premium: 0,
+      segments: ["NFO-OPT"],
+      eligible_exchanges: ["NFO"],
+      option_types: ["CE", "PE"],
+      adopt_existing_positions: false,
+      order_type: "SL",
+      limit_offset_ticks: 1,
+      rejection_behavior: "degraded",
+      connectivity_behavior: "degraded",
+    };
+    let settingsCalls = 0;
+    api.get.mockImplementation((path) => {
+      if (path === "/order-execution/status") return Promise.resolve({ data: {
+        kill_switch: { available: false, settings: { enabled: false }, status: "DISABLED" },
+        auto_rm: { available: true, status: "DISABLED" },
+      } });
+      if (path === "/order-execution/auto-rm") {
+        settingsCalls += 1;
+        if (settingsCalls === 1) {
+          return Promise.reject({ response: { data: { detail: "Temporary settings read failure" } } });
+        }
+        return Promise.resolve({ data: { settings } });
+      }
+      if (path === "/order-execution/auto-rm/history") return Promise.resolve({ data: { events: [] } });
+      if (path === "/order-execution/auto-rm/positions") return Promise.resolve({
+        data: { positions: [], pending_sell_orders: [] },
+      });
+      return Promise.resolve({ data: {} });
+    });
+
+    await act(async () => {
+      root.render(<OrderExecutionControls />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      container.querySelector('[data-testid="order-execution-open-auto_rm"]').click();
+      await Promise.resolve();
+    });
+
+    expect(document.body.textContent).toContain("Temporary settings read failure");
+    const retry = Array.from(document.body.querySelectorAll("button"))
+      .find((button) => button.textContent.includes("Retry loading settings"));
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain("Stop-loss multiplier");
   });
 
   it("shows reconciled pending orders and requires confirmation to resume paused protection", async () => {

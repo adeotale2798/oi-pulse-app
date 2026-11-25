@@ -1,5 +1,47 @@
 # Changelog
 
+## V24.33 — 2026-11-25
+
+Make Kill Switch and Auto RM toggles respond without a redundant follow-up
+status request. Load both feature statuses from one shared runtime-state read
+and fetch auth identity alongside global policy.
+
+## V24.32 — 2026-11-25
+
+Keep disabled indices out of dashboard ticker strips and make Admin Index
+Management reflect the same saved enabled-index list used by the live desk.
+Expired Admin sessions now trigger immediate auth refresh, and Kill Switch /
+Auto RM settings render from the existing status response without waiting for
+history or positions. Cache the shared Kite instrument map between runtime
+reconciliations.
+
+## V24.31 — 2026-11-25
+
+Keep Order Execution settings open during streamed status updates and provide a
+retry when initial settings loading fails. If the shared Kite instrument dump
+does not contain a short option, Auto RM refreshes the instrument master from
+that account's own Kite session before reporting metadata as unresolved.
+
+## V24.30 — 2026-11-25
+
+Keep Live Kill Switch status DEGRADED when an order-specific quote or
+configuration check fails, even if the broader broker reconciliation succeeds.
+Clear the failure after a successful retry instead of showing a stale error
+beside an ACTIVE status.
+
+## V24.29 — 2026-11-25
+
+Add a shared, Mongo-persisted 700-credit UTC-day budget for Twelve Data across
+ADR quotes, Global Markets, discovery, and Admin connection checks. Stop before
+provider quota exhaustion, preserve 100 Free-plan credits for other account
+usage, and show a clear Admin message when the app budget is reached.
+
+## V24.28 — 2026-11-24
+
+Prevent stale `ValueError` state from appearing in disabled Kill Switch or
+Auto RM dialogs. Normalize legacy broker exception labels in both the API
+and frontend, and suppress feature/broker errors while protection is disabled.
+
 ## V24.27 — 2026-11-24
 
 Replace the raw `ValueError` shown by Kill Switch and Auto RM runtime status

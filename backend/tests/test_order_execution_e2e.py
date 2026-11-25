@@ -145,6 +145,7 @@ class _FakeKite:
         self.ambiguous_exit_ack = False
         self.accept_ambiguous_exit = False
         self.malformed_positions = False
+        self.quote_error = None
         self.order_reads = 0
 
     def _check_reads(self):
@@ -168,6 +169,8 @@ class _FakeKite:
 
     def quote(self, instruments):
         self._check_reads()
+        if self.quote_error:
+            raise self.quote_error
         assert instruments == [QUOTE_SYMBOL]
         return {QUOTE_SYMBOL: {"last_price": 25000}}
 
@@ -426,6 +429,50 @@ async def test_live_broker_stream_runs_kill_switch_and_auto_rm_then_recovers(mon
     finally:
         await runtime._stop_monitor(OWNER_ID)
     assert ticker.closed is True
+
+
+@pytest.mark.asyncio
+async def test_live_kill_switch_stays_degraded_when_underlying_quote_fails(monkeypatch):
+    runtime, db, kite, account_settings = _build_simulator(monkeypatch, "live")
+    account_settings["auto_rm"]["enabled"] = False
+    db.order_execution_accounts.rows[0]["auto_rm"]["enabled"] = False
+    kite.quote_error = ValueError("simulated invalid underlying quote")
+    runtime._loop = asyncio.get_running_loop()
+    await runtime._start_monitor(
+        OWNER_ID,
+        "member",
+        {"api_key": "test-key", "access_token": "fake-token", "kite": kite},
+        account_settings,
+        "fake-credential-fingerprint",
+        ["kill_switch"],
+    )
+
+    try:
+        await _wait_until(lambda: (
+            db.order_execution_states.rows
+            and db.order_execution_states.rows[0]
+            .get("features", {})
+            .get("kill_switch", {})
+            .get("protection_status") == "DEGRADED"
+        ))
+        await runtime._process_order_update(
+            runtime._monitors[OWNER_ID], kite.order_rows[0]
+        )
+        feature = db.order_execution_states.rows[0]["features"]["kill_switch"]
+        assert feature["error"]
+        assert db.order_execution_events.rows == []
+        assert kite.cancelled == []
+        assert kite.placed == []
+
+        kite.quote_error = None
+        await runtime._reconcile_account(runtime._monitors[OWNER_ID])
+        feature = db.order_execution_states.rows[0]["features"]["kill_switch"]
+        assert feature["protection_status"] == "ACTIVE"
+        assert feature.get("error") is None
+        assert kite.cancelled == [{"variety": "regular", "order_id": "buy-1"}]
+        assert any(order["transaction_type"] == "SELL" for order in kite.placed)
+    finally:
+        await runtime._stop_monitor(OWNER_ID)
 
 
 @pytest.mark.asyncio
