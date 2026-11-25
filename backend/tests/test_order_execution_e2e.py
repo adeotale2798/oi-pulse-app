@@ -4,9 +4,14 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from order_execution import DEFAULT_ACCOUNT_SETTINGS, DEFAULT_GLOBAL_SETTINGS
+from order_execution import (
+    DEFAULT_ACCOUNT_SETTINGS,
+    DEFAULT_GLOBAL_SETTINGS,
+    protective_order_tag,
+)
 import order_execution_runtime as runtime_module
 from order_execution_runtime import OrderExecutionRuntime, audit_error_detail, runtime_error_message
+from universe import desk_index_config
 
 
 OWNER_ID = "oe:test-member:test-kite-account"
@@ -472,6 +477,74 @@ async def test_live_broker_stream_runs_kill_switch_and_auto_rm_then_recovers(mon
             if order.get("order_type") == "SL"
             and order.get("tradingsymbol") == SHORT_SYMBOL
         ]) == 1
+    finally:
+        await runtime._stop_monitor(OWNER_ID)
+    assert ticker.closed is True
+
+
+@pytest.mark.asyncio
+async def test_live_auto_rm_protects_unnamed_bfo_sensex_contract_with_fake_kite(monkeypatch):
+    runtime, db, kite, account_settings = _build_simulator(monkeypatch, "live")
+    account_settings["kill_switch"]["enabled"] = False
+    db.order_execution_accounts.rows[0]["kill_switch"]["enabled"] = False
+    db.order_execution_accounts.rows[0]["auto_rm"] = deepcopy(account_settings["auto_rm"])
+    instrument = {
+        "name": "",
+        "exchange": "BFO",
+        "segment": "BFO-OPT",
+        "tradingsymbol": "SENSEX26NOV82500PE",
+        "instrument_type": "PE",
+        "strike": 82500,
+        "instrument_token": 123,
+        "expiry": "2026-11-26",
+        "tick_size": 0.05,
+    }
+    runtime.instrument_provider = lambda: [instrument]
+    runtime.index_config_provider = desk_index_config
+    kite.order_rows = []
+    kite.trade_rows = []
+    kite.position_rows = [{
+        "exchange": "BFO",
+        "tradingsymbol": instrument["tradingsymbol"],
+        "product": "NRML",
+        "quantity": -200,
+        "average_price": 100,
+    }]
+
+    await runtime._start_monitor(
+        OWNER_ID,
+        "member",
+        {"api_key": "test-key", "access_token": "fake-token", "kite": kite},
+        account_settings,
+        "fake-credential-fingerprint",
+        ["auto_rm"],
+    )
+    ticker = _FakeTicker.instances[-1]
+
+    try:
+        await _wait_until(lambda: (
+            db.order_execution_protections.rows
+            and db.order_execution_protections.rows[0].get("status") == "PROTECTED"
+        ))
+
+        assert ticker.connected is True
+        assert kite.placed == [{
+            "variety": "regular",
+            "exchange": "BFO",
+            "tradingsymbol": "SENSEX26NOV82500PE",
+            "transaction_type": "BUY",
+            "quantity": 200,
+            "product": "NRML",
+            "order_type": "SL",
+            "price": 202.05,
+            "trigger_price": 202.0,
+            "validity": "DAY",
+            "tag": protective_order_tag(OWNER_ID, "SENSEX26NOV82500PE", "NRML"),
+        }]
+        assert len(kite.order_history_rows) == 1
+        assert next(iter(kite.order_history_rows.values()))[0]["status"] == "OPEN"
+        assert db.order_execution_protections.rows[0]["broker_order_id"] == "placed-1"
+        assert kite.cancelled == []
     finally:
         await runtime._stop_monitor(OWNER_ID)
     assert ticker.closed is True

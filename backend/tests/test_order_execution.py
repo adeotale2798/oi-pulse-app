@@ -214,7 +214,7 @@ def test_instrument_resolution_uses_master_fields_not_symbol_spelling():
 
 def test_sensex_option_resolves_against_live_desk_configuration():
     option = {
-        "name": "SENSEX",
+        "name": "",
         "exchange": "BFO",
         "segment": "BFO-OPT",
         "instrument_type": "PE",
@@ -232,6 +232,28 @@ def test_sensex_option_resolves_against_live_desk_configuration():
     assert resolved["segment"] == "BFO-OPT"
     assert resolved["strike"] == 82500
     assert resolved["option_type"] == "PE"
+
+
+def test_unnamed_index_option_uses_longest_configured_symbol_prefix():
+    option = {
+        "name": "",
+        "exchange": "NFO",
+        "segment": "NFO-OPT",
+        "instrument_type": "CE",
+        "strike": 52000,
+        "expiry": "2026-11-26",
+        "instrument_token": 456,
+        "tradingsymbol": "BANKNIFTY26NOV52000CE",
+    }
+
+    resolved = recognized_index_option(option, desk_index_config())
+
+    assert resolved is not None
+    assert resolved["index"] == "BANKNIFTY"
+    assert recognized_index_option(
+        {**option, "tradingsymbol": "UNRELATED26NOV52000CE"},
+        desk_index_config(),
+    ) is None
 
 
 def test_atm_math_and_kill_switch_eligibility_use_spot_and_config():

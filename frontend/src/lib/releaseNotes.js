@@ -4,6 +4,17 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.36",
+    date: "2026-11-25",
+    user: [
+      "Auto RM now recognizes valid Kite index-option rows when the documented instrument name field is blank.",
+    ],
+    admin: [
+      "Blank-name rows are matched by the configured index prefix only after exchange and segment validation; contract details remain sourced from Kite metadata.",
+      "Added a fake-Kite SENSEX end-to-end test for the submitted protective stop and broker-history confirmation.",
+    ],
+  },
+  {
     version: "24.35",
     date: "2026-11-25",
     user: [

@@ -1,5 +1,13 @@
 # Changelog
 
+## V24.36 — 2026-11-25
+
+Auto RM now recognizes valid Kite index-option rows whose documented `name`
+field is blank, while continuing to validate contract details against the
+instrument master. Added a fake-Kite SENSEX end-to-end test that verifies the
+protective BUY SL payload and confirms protection only after an OPEN order
+history response.
+
 ## V24.35 — 2026-11-25
 
 Fix Auto RM contract recognition by including each desk index's Kite exchange
