@@ -181,6 +181,81 @@ async def test_feature_visibility_uses_authenticated_role_not_opaque_owner_scope
 
 
 @pytest.mark.asyncio
+async def test_disabled_feature_does_not_return_stale_value_error(monkeypatch):
+    states = _AccountCollection([{
+        "owner_id": "admin",
+        "features": {
+            "kill_switch": {
+                "protection_status": "DEGRADED",
+                "error": "ValueError",
+            },
+        },
+        "broker": {
+            "connected": False,
+            "status": "DISCONNECTED",
+            "error": "ValueError",
+        },
+    }])
+    monkeypatch.setattr(server, "db", SimpleNamespace(order_execution_states=states))
+    monkeypatch.setattr(server, "order_execution_runtime", None)
+    global_settings = normalize_global_settings(deepcopy(DEFAULT_GLOBAL_SETTINGS))
+    account = deepcopy(DEFAULT_ACCOUNT_SETTINGS)
+
+    response = await server._order_execution_feature_response(
+        "admin",
+        "kill_switch",
+        global_settings,
+        account,
+        "admin",
+    )
+
+    assert response["status"] == "DISABLED"
+    assert response["summary"].get("error") is None
+    assert response["broker"].get("error") is None
+    assert response["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_order_execution_status_reads_shared_runtime_state_once(monkeypatch):
+    class _CountingStates(_AccountCollection):
+        def __init__(self):
+            super().__init__()
+            self.find_one_calls = 0
+
+        async def find_one(self, query, projection=None):
+            self.find_one_calls += 1
+            return await super().find_one(query, projection)
+
+    states = _CountingStates()
+    global_settings = normalize_global_settings(deepcopy(DEFAULT_GLOBAL_SETTINGS))
+    account_settings = deepcopy(DEFAULT_ACCOUNT_SETTINGS)
+    identity = {
+        "owner_id": "oe:admin:KITE-ADMIN",
+        "role": "admin",
+    }
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(order_execution_states=states))
+    monkeypatch.setattr(server, "order_execution_runtime", None)
+    monkeypatch.setattr(
+        server, "_order_execution_identity", lambda _request: _async_value(identity)
+    )
+    monkeypatch.setattr(
+        server, "_load_order_execution_settings", lambda: _async_value(global_settings)
+    )
+    monkeypatch.setattr(
+        server,
+        "_load_order_execution_account",
+        lambda *_args: _async_value(account_settings),
+    )
+
+    response = await server.order_execution_status(_request())
+
+    assert response["kill_switch"]["settings"] == account_settings["kill_switch"]
+    assert response["auto_rm"]["settings"] == account_settings["auto_rm"]
+    assert states.find_one_calls == 1
+
+
+@pytest.mark.asyncio
 async def test_three_users_keep_persistent_settings_and_broker_scopes_separate(monkeypatch):
     collection = _AccountCollection()
     monkeypatch.setattr(server, "db", SimpleNamespace(order_execution_accounts=collection))
@@ -778,6 +853,193 @@ async def test_runtime_considers_all_dummy_strikes_and_flags_unmapped_options():
     assert "instrument metadata is missing" in unresolved["error"]
     assert broker.order_calls == 0
     assert len(saved) == len(symbol_specs)
+
+
+@pytest.mark.asyncio
+async def test_auto_rm_refreshes_missing_bfo_metadata_from_the_account_kite_session():
+    class _AccountKite:
+        def __init__(self):
+            self.instrument_requests = []
+            self.order_calls = 0
+
+        def instruments(self, exchange):
+            self.instrument_requests.append(exchange)
+            return [{
+                "name": "SENSEX",
+                "exchange": "BFO",
+                "segment": "BFO-OPT",
+                "tradingsymbol": symbol,
+                "instrument_type": option_type,
+                "strike": strike,
+                "instrument_token": token,
+                "expiry": "2026-11-26",
+                "tick_size": 0.05,
+            } for token, (symbol, option_type, strike) in enumerate((
+                ("SENSEX26NOV81000PE", "PE", 81000),
+                ("SENSEX26NOV81100PE", "PE", 81100),
+                ("SENSEX26NOV85700CE", "CE", 85700),
+                ("SENSEX26NOV85800CE", "CE", 85800),
+                ("SENSEX26NOV85900CE", "CE", 85900),
+            ), start=1)]
+
+        def place_order(self, **_kwargs):
+            self.order_calls += 1
+            raise AssertionError("Monitor mode must never submit broker orders")
+
+        def modify_order(self, **_kwargs):
+            self.order_calls += 1
+            raise AssertionError("Monitor mode must never modify broker orders")
+
+        def cancel_order(self, **_kwargs):
+            self.order_calls += 1
+            raise AssertionError("Monitor mode must never cancel broker orders")
+
+    account_kite = _AccountKite()
+    symbols = (
+        ("SENSEX26NOV81000PE", -160),
+        ("SENSEX26NOV81100PE", -300),
+        ("SENSEX26NOV85700CE", -240),
+        ("SENSEX26NOV85800CE", -200),
+        ("SENSEX26NOV85900CE", -140),
+    )
+    protections = _ProtectionCollection([])
+    states = _AccountCollection()
+    runtime = OrderExecutionRuntime(
+        SimpleNamespace(
+            order_execution_protections=protections,
+            order_execution_accounts=_AccountCollection(),
+            order_execution_states=states,
+        ),
+        account_provider=lambda _owner: _async_value(None),
+        settings_provider=lambda: _async_value({}),
+        instrument_provider=lambda: [],
+        index_config_provider=lambda: {
+            "SENSEX": {
+                "name": "SENSEX",
+                "quote_kind": "index",
+                "exchange": "BFO",
+                "segment": "BFO-OPT",
+            },
+        },
+        live_gate=lambda _settings, _role: False,
+    )
+    settings = deepcopy(DEFAULT_ACCOUNT_SETTINGS)
+    settings["auto_rm"]["enabled"] = True
+    settings["auto_rm"]["adopt_existing_positions"] = True
+    monitor = cast(
+        _AccountMonitor,
+        SimpleNamespace(
+            owner_id=order_execution_scope_id("member:user-b", "KITE-B"),
+            role="member",
+            context={"kite": account_kite},
+            account_settings=settings,
+        ),
+    )
+    positions = [{
+        "exchange": "BFO",
+        "tradingsymbol": symbol,
+        "product": "NRML",
+        "quantity": quantity,
+        "average_price": 100,
+    } for symbol, quantity in symbols]
+
+    await runtime._reconcile_auto_rm(
+        monitor,
+        positions,
+        [],
+        [],
+        normalize_global_settings(deepcopy(DEFAULT_GLOBAL_SETTINGS)),
+    )
+
+    summaries = states.rows[0]["features.auto_rm.positions"]
+    assert account_kite.instrument_requests == ["BFO"]
+    assert {row["tradingsymbol"] for row in summaries} == {
+        symbol for symbol, _quantity in symbols
+    }
+    assert all(row["status"] == "MONITORING" for row in summaries)
+    assert all(row["expiry"] == "2026-11-26" for row in summaries)
+    assert account_kite.order_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_auto_rm_stays_degraded_and_sends_no_orders_when_metadata_refresh_fails():
+    class _UnavailableKite:
+        def __init__(self):
+            self.order_calls = 0
+
+        def instruments(self, _exchange):
+            raise ConnectionError("broker unavailable")
+
+        def place_order(self, **_kwargs):
+            self.order_calls += 1
+            raise AssertionError("Unresolved contracts must never be acted on")
+
+        def modify_order(self, **_kwargs):
+            self.order_calls += 1
+            raise AssertionError("Unresolved contracts must never be acted on")
+
+        def cancel_order(self, **_kwargs):
+            self.order_calls += 1
+            raise AssertionError("Unresolved contracts must never be acted on")
+
+    account_kite = _UnavailableKite()
+    protections = _ProtectionCollection([])
+    states = _AccountCollection()
+    runtime = OrderExecutionRuntime(
+        SimpleNamespace(
+            order_execution_protections=protections,
+            order_execution_accounts=_AccountCollection(),
+            order_execution_states=states,
+        ),
+        account_provider=lambda _owner: _async_value(None),
+        settings_provider=lambda: _async_value({}),
+        instrument_provider=lambda: [],
+        index_config_provider=lambda: {
+            "SENSEX": {
+                "name": "SENSEX",
+                "quote_kind": "index",
+                "exchange": "BFO",
+                "segment": "BFO-OPT",
+            },
+        },
+        live_gate=lambda _settings, _role: True,
+    )
+    settings = deepcopy(DEFAULT_ACCOUNT_SETTINGS)
+    settings["auto_rm"].update({
+        "enabled": True,
+        "mode": "live",
+        "adopt_existing_positions": True,
+    })
+    monitor = cast(
+        _AccountMonitor,
+        SimpleNamespace(
+            owner_id=order_execution_scope_id("member:user-c", "KITE-C"),
+            role="member",
+            context={"kite": account_kite},
+            account_settings=settings,
+        ),
+    )
+
+    await runtime._reconcile_auto_rm(
+        monitor,
+        [{
+            "exchange": "BFO",
+            "tradingsymbol": "SENSEX26NOV81000PE",
+            "product": "NRML",
+            "quantity": -160,
+            "average_price": 100,
+        }],
+        [],
+        [],
+        normalize_global_settings(deepcopy(DEFAULT_GLOBAL_SETTINGS)),
+    )
+
+    state = states.rows[0]
+    position = state["features.auto_rm.positions"][0]
+    assert state["features.auto_rm.protection_status"] == "DEGRADED"
+    assert position["status"] == "DEGRADED"
+    assert "could not be refreshed" in position["error"]
+    assert account_kite.order_calls == 0
 
 
 @pytest.mark.asyncio

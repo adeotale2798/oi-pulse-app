@@ -3,8 +3,14 @@ export function isPositiveAdrThreshold(value) {
   return Number.isFinite(number) && number > 0;
 }
 
+export const ADR_DAILY_BUDGET_MESSAGE =
+  "Twelve Data's daily app budget is reached. Requests resume after 00:00 UTC.";
+
 export function getAdrPollFeedback(result) {
   if (result?.ok !== true) {
+    if (result?.reason === "daily_budget_exhausted") {
+      return { tone: "error", message: ADR_DAILY_BUDGET_MESSAGE };
+    }
     return {
       tone: "error",
       message: `ADR poll failed: ${result?.reason || "unknown reason"}`,

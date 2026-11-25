@@ -2,6 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, AlertTriangle, Loader2, Shield, ShieldAlert, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { api, API } from "@/lib/api";
+
+function normalizeRuntimeError(value) {
+  if (!value) return "";
+  const text = String(value).trim();
+  if (!text) return "";
+  if (/^(ValueError|TypeError|KeyError)$/i.test(text)) {
+    return "Broker data or account configuration was invalid; reconnect Kite and verify the linked account before retrying.";
+  }
+  if (/^(ConnectionError|TimeoutError|OSError)$/i.test(text)) {
+    return "Broker connection failed; reconnect Kite and retry.";
+  }
+  if (/^RuntimeError$/i.test(text)) {
+    return "Order Execution could not reconcile this account; check server logs and retry.";
+  }
+  return text;
+}
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import InfoTip from "@/components/InfoTip";
@@ -146,6 +162,7 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
   const [brokerHealthLoading, setBrokerHealthLoading] = useState(false);
   const [brokerHealthError, setBrokerHealthError] = useState("");
   const socketRef = useRef(null);
+  const hasDialogDetailsRef = useRef(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -204,31 +221,63 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
 
   const refreshDetails = useCallback(async (feature, currentStatus) => {
     if (!feature || !currentStatus?.[feature]?.available) return;
-    setLoadingDialog(true);
-    void refreshBrokerHealth();
-    try {
-      const historyPath = `/order-execution/${feature === "kill_switch" ? "kill-switch" : "auto-rm"}/history`;
-      const requests = [
-        api.get(`/order-execution/${feature === "kill_switch" ? "kill-switch" : "auto-rm"}`),
-        api.get(historyPath),
-      ];
-      if (feature === "auto_rm") requests.push(api.get("/order-execution/auto-rm/positions"));
-      const responses = await Promise.all(requests);
-      setDraft(responses[0].data.settings);
-      setEvents(responses[1].data.events || []);
-      setPositions(feature === "auto_rm" ? responses[2].data.positions || [] : []);
-      setPendingSellOrders(feature === "auto_rm" ? responses[2].data.pending_sell_orders || [] : []);
-    } catch (requestError) {
-      setError(requestError?.response?.data?.detail || "Could not load protection details");
-    } finally {
-      setLoadingDialog(false);
+    if (!hasDialogDetailsRef.current) {
+      // Only the first read should mask the form; stream refreshes keep it editable.
+      setLoadingDialog(true);
+      void refreshBrokerHealth();
+    }
+    const route = `/order-execution/${feature === "kill_switch" ? "kill-switch" : "auto-rm"}`;
+    const historyPath = `${route}/history`;
+    // Status already carries the account settings; history and positions must not delay the editable form.
+    const settings = currentStatus[feature].settings;
+    const completeStatusSettings = feature === "kill_switch"
+      ? settings?.indices && Array.isArray(settings.order_types)
+      : Array.isArray(settings?.segments)
+        && Array.isArray(settings?.eligible_exchanges)
+        && Array.isArray(settings?.option_types);
+    const settingsRequest = completeStatusSettings
+      ? Promise.resolve({ data: { settings } })
+      : api.get(route);
+    const historyRequest = api.get(historyPath);
+    const positionsRequest = feature === "auto_rm"
+      ? api.get("/order-execution/auto-rm/positions")
+      : Promise.resolve({ data: { positions: [], pending_sell_orders: [] } });
+
+    const settingsResult = await Promise.allSettled([settingsRequest]);
+    if (settingsResult[0].status === "fulfilled") {
+      setDraft(settingsResult[0].value.data.settings);
+      hasDialogDetailsRef.current = true;
+    } else {
+      setError(settingsResult[0].reason?.response?.data?.detail || "Could not load protection settings");
+    }
+    setLoadingDialog(false);
+
+    const [historyResult, positionsResult] = await Promise.allSettled([
+      historyRequest,
+      positionsRequest,
+    ]);
+    if (historyResult.status === "fulfilled") {
+      setEvents(historyResult.value.data.events || []);
+    } else {
+      setError(historyResult.reason?.response?.data?.detail || "Could not load protection history");
+    }
+    if (positionsResult.status === "fulfilled") {
+      setPositions(positionsResult.value.data.positions || []);
+      setPendingSellOrders(positionsResult.value.data.pending_sell_orders || []);
+    } else {
+      setError(positionsResult.reason?.response?.data?.detail || "Could not load account positions");
     }
   }, [refreshBrokerHealth]);
 
   const openFeature = async (feature) => {
     const currentStatus = status || await refresh();
     if (!currentStatus?.[feature]?.available) return;
+    hasDialogDetailsRef.current = false;
     setActiveFeature(feature);
+    setDraft(null);
+    setEvents([]);
+    setPositions([]);
+    setPendingSellOrders([]);
     setError("");
     await refreshDetails(feature, currentStatus);
   };
@@ -238,12 +287,42 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
     if (activeFeature) await refreshDetails(activeFeature, currentStatus);
   }, [activeFeature, refresh, refreshDetails]);
 
+  const refreshStreamState = useCallback(async (events) => {
+    await refresh();
+    const activeEvents = events.filter((event) => (
+      event.feature === activeFeature || event.type === "snapshot"
+    ));
+    if (!activeEvents.length) return;
+    try {
+      if (
+        activeFeature === "auto_rm"
+        && activeEvents.some((event) => event.type === "status" || event.type === "snapshot")
+      ) {
+        const { data } = await api.get("/order-execution/auto-rm/positions");
+        setPositions(data.positions || []);
+        setPendingSellOrders(data.pending_sell_orders || []);
+      }
+      if (activeEvents.some((event) => (
+        event.type === "order_event"
+        || (event.type === "snapshot" && event.latest_event?.feature === activeFeature)
+      ))) {
+        const historyPath = `/order-execution/${activeFeature === "kill_switch" ? "kill-switch" : "auto-rm"}/history`;
+        const { data } = await api.get(historyPath);
+        setEvents(data.events || []);
+      }
+    } catch (requestError) {
+      setError(requestError?.response?.data?.detail || "Could not refresh protection details");
+    }
+  }, [activeFeature, refresh]);
+
   const streamEnabled = !!(activeFeature && status?.[activeFeature]?.settings?.enabled);
   useEffect(() => {
     if (!streamEnabled) return undefined;
     let cancelled = false;
     let socket;
     let retryTimer;
+    let refreshTimer;
+    let pendingEvents = [];
     let reconnectAttempt = 0;
     const connect = async () => {
       if (cancelled) return;
@@ -264,7 +343,14 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
             return;
           }
           if (event.type === "connected" || event.type === "heartbeat") return;
-          reloadFeature();
+          pendingEvents.push(event);
+          if (refreshTimer) window.clearTimeout(refreshTimer);
+          // Coalesce a reconciliation's status/order burst into one authenticated refresh.
+          refreshTimer = window.setTimeout(() => {
+            const events = pendingEvents;
+            pendingEvents = [];
+            if (!cancelled) refreshStreamState(events);
+          }, 200);
         };
         socket.onerror = () => {
           setError("Live status stream disconnected; refreshing from the authenticated API.");
@@ -288,10 +374,11 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
     return () => {
       cancelled = true;
       if (retryTimer) window.clearTimeout(retryTimer);
+      if (refreshTimer) window.clearTimeout(refreshTimer);
       if (socket) socket.close();
       socketRef.current = null;
     };
-  }, [activeFeature, reloadFeature, streamEnabled]);
+  }, [activeFeature, refreshStreamState, streamEnabled]);
 
   const update = (path, value) => {
     setDraft((current) => {
@@ -320,14 +407,20 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
     setError("");
     try {
       const route = activeFeature === "kill_switch" ? "kill-switch" : "auto-rm";
-      await api.put(`/order-execution/${route}`, {
+      const { data: updatedFeature } = await api.put(`/order-execution/${route}`, {
         settings: draft,
         confirm_enable: confirmEnable,
         confirm_live: confirmLive,
         confirm_adopt_existing: confirmAdopt,
       });
       toast.success(`${FEATURES[activeFeature].title} settings saved`);
-      await reloadFeature();
+      if (updatedFeature?.settings && typeof updatedFeature.available === "boolean") {
+        const nextStatus = { ...(status || {}), [activeFeature]: updatedFeature };
+        setStatus(nextStatus);
+        await refreshDetails(activeFeature, nextStatus);
+      } else {
+        await reloadFeature();
+      }
     } catch (requestError) {
       const message = requestError?.response?.data?.detail || "Could not save protection settings";
       setError(message);
@@ -357,14 +450,19 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
     setError("");
     try {
       const route = feature === "kill_switch" ? "kill-switch" : "auto-rm";
-      await api.put(`/order-execution/${route}`, {
+      const { data: updatedFeature } = await api.put(`/order-execution/${route}`, {
         settings: next,
         confirm_enable: confirmEnable,
         confirm_live: confirmLive,
         confirm_adopt_existing: confirmAdopt,
       });
+      // The PUT response contains the reconciled feature state; avoid a second full status request.
+      if (updatedFeature?.settings && typeof updatedFeature.available === "boolean") {
+        setStatus((current) => current ? { ...current, [feature]: updatedFeature } : current);
+      } else {
+        await refresh();
+      }
       toast.success(`${title} turned ${enabled ? "on" : "off"}`);
-      await refresh();
     } catch (requestError) {
       const message = requestError?.response?.data?.detail || `Could not turn ${title} ${enabled ? "on" : "off"}`;
       setError(message);
@@ -521,11 +619,13 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
         open={!!activeFeature}
         onOpenChange={(open) => {
           if (!open) {
+            hasDialogDetailsRef.current = false;
             setActiveFeature(null);
             setDraft(null);
             setEvents([]);
             setPositions([]);
             setPendingSellOrders([]);
+            setLoadingDialog(false);
             setPreviewOpen(false);
             setError("");
           }
@@ -537,8 +637,17 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
             <DialogDescription>These settings apply only to your connected broker account. Turn protection on or off from the switch beside {title}.</DialogDescription>
           </DialogHeader>
 
-          {loadingDialog || !draft ? (
+          {loadingDialog && !draft ? (
             <div className="flex min-h-32 items-center justify-center text-sm text-slate-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading account settings…</div>
+          ) : !draft ? (
+            <div className="space-y-3">
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                {error || "Could not load protection settings"}
+              </div>
+              <Button type="button" variant="outline" onClick={() => openFeature(activeFeature)}>
+                Retry loading settings
+              </Button>
+            </div>
           ) : (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -571,7 +680,7 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
               {(summary.error || featureStatus?.error || broker.error) && (
                 <div role="alert" className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>{summary.error || featureStatus?.error || broker.error}</span>
+                  <span>{normalizeRuntimeError(summary.error || featureStatus?.error || broker.error)}</span>
                 </div>
               )}
 

@@ -9,6 +9,7 @@ import pytest
 from order_execution import (
     DEFAULT_ACCOUNT_SETTINGS,
     DEFAULT_GLOBAL_SETTINGS,
+    normalize_runtime_error,
     atm_distance_percentage,
     is_eligible_short_option,
     is_near_atm_index_buy,
@@ -52,6 +53,8 @@ INDEX_CONFIGS = {
 def test_runtime_errors_show_actionable_safe_messages():
     assert "ValueError" not in runtime_error_message(ValueError("secret broker detail"))
     assert "reconnect Kite" in runtime_error_message(ValueError("secret broker detail"))
+    assert "ValueError" not in normalize_runtime_error("ValueError")
+    assert "reconnect Kite" in normalize_runtime_error("ValueError")
     assert runtime_error_message(ConnectionError("broker unavailable")) == (
         "Broker connection failed; reconnect Kite and retry."
     )
@@ -449,6 +452,41 @@ def _runtime_for_fake_kite(kite):
         SimpleNamespace(owner_id="member:one", context={"kite": kite}),
     )
     return runtime, db, monitor
+
+
+def test_instrument_master_map_is_cached_between_reconciliations():
+    provider_calls = 0
+
+    def instruments():
+        nonlocal provider_calls
+        provider_calls += 1
+        return [{
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "tick_size": 0.05,
+        }]
+
+    async def account_provider(_owner):
+        return None
+
+    async def settings_provider():
+        return {}
+
+    runtime = OrderExecutionRuntime(
+        SimpleNamespace(),
+        account_provider=account_provider,
+        settings_provider=settings_provider,
+        instrument_provider=instruments,
+        index_config_provider=lambda: {},
+        live_gate=lambda _settings, _role: False,
+        order_session_open_provider=lambda: True,
+    )
+
+    first = runtime._instrument_map()
+    second = runtime._instrument_map()
+
+    assert first is second
+    assert provider_calls == 1
 
 
 def test_auto_rm_places_confirmed_account_scoped_stop_for_actual_short_quantity():

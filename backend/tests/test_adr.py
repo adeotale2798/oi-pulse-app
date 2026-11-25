@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 
 import pytest
@@ -269,6 +270,52 @@ def test_twelve_data_credit_gap():
     assert quote_credit_wait_s(0, 100) == 0
     assert quote_credit_wait_s(100.0, 100.0) == 8.5
     assert quote_credit_wait_s(100.0, 108.0) == 0.5
+
+
+def test_twelve_data_daily_budget_is_shared_and_persistent(monkeypatch):
+    class CreditCollection:
+        def __init__(self):
+            self.document = None
+
+        async def find_one_and_update(self, query, update, **_kwargs):
+            if self.document is None:
+                self.document = {"_id": query["_id"], **update["$setOnInsert"]}
+            self.document["credits"] = self.document.get("credits", 0) + update["$inc"]["credits"]
+            return dict(self.document)
+
+        async def update_one(self, _query, update):
+            self.document["credits"] += update["$inc"]["credits"]
+
+    class Database:
+        def __init__(self):
+            self.credits = CreditCollection()
+
+        def __getitem__(self, _name):
+            return self.credits
+
+    monkeypatch.setattr(adr, "TD_CREDITS_PER_DAY", 2)
+    db = Database()
+
+    assert asyncio.run(adr._reserve_daily_td_credit(db)) is True
+    assert asyncio.run(adr._reserve_daily_td_credit(db)) is True
+    assert asyncio.run(adr._reserve_daily_td_credit(db)) is False
+    assert db.credits.document["credits"] == 2
+
+
+def test_quote_fetch_stops_when_daily_budget_is_exhausted(monkeypatch):
+    async def no_credit(_db):
+        return False
+
+    async def unexpected_request(*_args, **_kwargs):
+        raise AssertionError("provider request must not run after budget exhaustion")
+
+    monkeypatch.setattr(adr, "_consume_td_credit", no_credit)
+    monkeypatch.setattr(adr, "_http_get", unexpected_request)
+
+    quotes, error = asyncio.run(adr.fetch_quotes("configured-key", ["INFY"], db=object()))
+
+    assert quotes == {}
+    assert error == "daily_budget_exhausted"
 
 
 def test_no_ist_open_refresh_before_us_session():

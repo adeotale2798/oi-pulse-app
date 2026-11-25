@@ -36,6 +36,8 @@ SettingsProvider = Callable[[], Awaitable[dict[str, Any]]]
 InstrumentProvider = Callable[[], list[dict[str, Any]]]
 IndexConfigProvider = Callable[[], Mapping[str, Mapping[str, Any]]]
 LiveGate = Callable[[Mapping[str, Any], str], bool]
+INSTRUMENT_FALLBACK_CACHE_SECONDS = 6 * 60 * 60
+INSTRUMENT_MAP_CACHE_SECONDS = 5 * 60
 
 
 def runtime_error_message(exc: BaseException) -> str:
@@ -123,6 +125,13 @@ class OrderExecutionRuntime:
         self._monitors: dict[str, _AccountMonitor] = {}
         self._connection_slots: dict[str, tuple[str, int]] = {}
         self._sync_locks: dict[str, asyncio.Lock] = {}
+        self._account_instrument_rows: dict[
+            tuple[str, str], tuple[float, dict[tuple[str, str], dict[str, Any]], str | None]
+        ] = {}
+        self._account_instrument_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._instrument_map_cache: tuple[
+            float, dict[tuple[str, str], dict[str, Any]]
+        ] | None = None
         self._wake = asyncio.Event()
         self._supervisor: asyncio.Task | None = None
         self._stopping = False
@@ -530,11 +539,14 @@ class OrderExecutionRuntime:
             if not feature_is_available(feature, monitor.role, global_settings):
                 monitor.account_settings[feature]["enabled"] = False
 
+        # A successful orderbook pass must not mask a failed per-order quote check.
+        degraded_features: set[str] = set()
         if monitor.account_settings["kill_switch"]["enabled"]:
             for order in orders:
-                await self._handle_kill_switch_order(
+                if await self._handle_kill_switch_order(
                     monitor, order, positions["net"], trades, orders, global_settings
-                )
+                ):
+                    degraded_features.add("kill_switch")
         if monitor.account_settings["auto_rm"]["enabled"]:
             await self._reconcile_auto_rm(
                 monitor, positions["net"], trades, orders, global_settings
@@ -542,7 +554,12 @@ class OrderExecutionRuntime:
 
         elapsed_ms = round((time.monotonic() - started) * 1000, 2)
         await self._set_broker(monitor.owner_id, True, "CONNECTED", None)
-        await self._set_feature_statuses(monitor, global_settings, elapsed_ms)
+        await self._set_feature_statuses(
+            monitor,
+            global_settings,
+            elapsed_ms,
+            degraded_features=degraded_features,
+        )
 
     async def _process_order_update(
         self,
@@ -579,15 +596,22 @@ class OrderExecutionRuntime:
             )
             return
         order = authoritative_order
+        degraded_features: set[str] = set()
         if monitor.account_settings["kill_switch"]["enabled"]:
-            await self._handle_kill_switch_order(
+            if await self._handle_kill_switch_order(
                 monitor, order, positions["net"], trades, orders, global_settings
-            )
+            ):
+                degraded_features.add("kill_switch")
         if monitor.account_settings["auto_rm"]["enabled"]:
             await self._reconcile_auto_rm(
                 monitor, positions["net"], trades, orders, global_settings
             )
-        await self._set_feature_statuses(monitor, global_settings, None)
+        await self._set_feature_statuses(
+            monitor,
+            global_settings,
+            None,
+            degraded_features=degraded_features,
+        )
 
     async def _handle_kill_switch_order(
         self,
@@ -597,18 +621,18 @@ class OrderExecutionRuntime:
         trades: list[dict],
         orders: list[dict],
         global_settings: Mapping[str, Any],
-    ) -> None:
+    ) -> bool:
         settings = monitor.account_settings["kill_switch"]
         if not settings["enabled"]:
-            return
+            return False
         if str(order.get("transaction_type") or "").upper() != "BUY":
-            return
+            return False
         session = settings["session_restriction"]
         if not is_within_session_window(session["enabled"], session["start"], session["end"]):
-            return
+            return False
         order_type = str(order.get("order_type") or "").upper()
         if order_type not in settings["order_types"]:
-            return
+            return False
         protective_mapping = await self.db.order_execution_protections.find_one(
             {
                 "owner_id": monitor.owner_id,
@@ -619,13 +643,13 @@ class OrderExecutionRuntime:
             {"_id": 1},
         )
         if protective_mapping:
-            return
+            return False
         exchange = str(order.get("exchange") or "").upper()
         symbol = str(order.get("tradingsymbol") or "").upper()
         instrument = self._instrument_for(exchange, symbol)
         contract = recognized_index_option(instrument or {}, self.index_config_provider())
         if not contract:
-            return
+            return False
         cfg = self.index_config_provider().get(contract["index"], {})
         quote_symbol = cfg.get("quote_symbol")
         if not quote_symbol:
@@ -635,7 +659,7 @@ class OrderExecutionRuntime:
                 "DEGRADED",
                 error="Underlying quote symbol is unavailable",
             )
-            return
+            return True
         try:
             quotes = await asyncio.to_thread(monitor.context["kite"].quote, [quote_symbol])
             spot = float((quotes.get(quote_symbol) or {}).get("last_price") or 0)
@@ -644,9 +668,9 @@ class OrderExecutionRuntime:
                 monitor.owner_id,
                 "kill_switch",
                 "DEGRADED",
-                error=f"Underlying quote unavailable: {type(exc).__name__}",
+                error=runtime_error_message(exc),
             )
-            return
+            return True
         if not math.isfinite(spot) or spot <= 0:
             await self._set_feature_status(
                 monitor.owner_id,
@@ -654,7 +678,7 @@ class OrderExecutionRuntime:
                 "DEGRADED",
                 error="Underlying spot price is invalid",
             )
-            return
+            return True
         effective_settings = {
             **settings,
             "indices": {
@@ -686,7 +710,7 @@ class OrderExecutionRuntime:
             order=order, contract=contract, spot=spot, settings=effective_settings
         )
         if not eligible:
-            return
+            return False
         key = order_event_key(monitor.owner_id, order)
         event_key = f"ks:{key}"
         event = {
@@ -730,7 +754,7 @@ class OrderExecutionRuntime:
                 "DEGRADED",
                 "EXIT_SUBMITTED",
             ):
-                return
+                return False
             event.update(previous)
         except Exception:
             logger.exception("Could not persist Kill Switch order event")
@@ -740,7 +764,7 @@ class OrderExecutionRuntime:
                 "DEGRADED",
                 error="Could not persist the order event",
             )
-            return
+            return True
 
         if settings["mode"] != "live" or not self.live_gate(global_settings, monitor.role):
             await self.db.order_execution_events.update_one(
@@ -758,7 +782,7 @@ class OrderExecutionRuntime:
                 monitor.owner_id,
                 {"type": "order_event", "feature": "kill_switch", "event_key": event_key},
             )
-            return
+            return False
 
         await self._execute_kill_switch_event(
             monitor,
@@ -770,6 +794,7 @@ class OrderExecutionRuntime:
             orders,
             settings,
         )
+        return False
 
     async def _execute_kill_switch_event(
         self,
@@ -1207,27 +1232,40 @@ class OrderExecutionRuntime:
             instrument = instruments.get((exchange, symbol))
             contract = recognized_index_option(instrument or {}, self.index_config_provider())
             if not contract:
-                # Never infer strike data from symbol text; flag likely options without acting.
                 try:
                     quantity = int(float(position.get("quantity") or 0))
                 except (TypeError, ValueError):
                     quantity = 0
-                if (
+                is_candidate_short = (
                     quantity < 0
                     and exchange in settings["eligible_exchanges"]
                     and symbol.endswith(("CE", "PE"))
-                ):
-                    summaries.append({
-                        "tradingsymbol": symbol,
-                        "exchange": exchange,
-                        "product": product,
-                        "quantity": abs(quantity),
-                        "status": "DEGRADED",
-                        "error": (
-                            "Kite instrument metadata is missing; no protection action was taken"
-                        ),
-                    })
-                continue
+                )
+                if is_candidate_short:
+                    instrument, metadata_error = await self._refresh_account_instrument(
+                        monitor, exchange, symbol, instrument
+                    )
+                    contract = recognized_index_option(
+                        instrument or {}, self.index_config_provider()
+                    )
+                else:
+                    metadata_error = None
+                if not contract:
+                    # Keep unresolved contracts visible; never infer strike data from a symbol.
+                    if is_candidate_short:
+                        error = metadata_error or (
+                            "Kite instrument metadata is incomplete or does not match the "
+                            "configured index; no protection action was taken"
+                        )
+                        summaries.append({
+                            "tradingsymbol": symbol,
+                            "exchange": exchange,
+                            "product": product,
+                            "quantity": abs(quantity),
+                            "status": "DEGRADED",
+                            "error": error,
+                        })
+                    continue
             if not is_eligible_short_option(position, contract, settings):
                 continue
             quantity = abs(int(float(position.get("quantity") or 0)))
@@ -2321,7 +2359,12 @@ class OrderExecutionRuntime:
         )
 
     def _instrument_map(self) -> dict[tuple[str, str], dict[str, Any]]:
-        return {
+        now = time.monotonic()
+        cached = self._instrument_map_cache
+        if cached and now - cached[0] < INSTRUMENT_MAP_CACHE_SECONDS:
+            return cached[1]
+        # Reconciliation runs frequently; avoid converting the full Kite dump on every pass.
+        instruments = {
             (
                 str(row.get("exchange") or "").upper(),
                 str(row.get("tradingsymbol") or "").upper(),
@@ -2329,9 +2372,82 @@ class OrderExecutionRuntime:
             for row in self.instrument_provider()
             if row.get("exchange") and row.get("tradingsymbol")
         }
+        self._instrument_map_cache = (now, instruments)
+        return instruments
 
     def _instrument_for(self, exchange: str, symbol: str) -> dict[str, Any] | None:
         return self._instrument_map().get((exchange.upper(), symbol.upper()))
+
+    async def _refresh_account_instrument(
+        self,
+        monitor: _AccountMonitor,
+        exchange: str,
+        symbol: str,
+        current: dict[str, Any] | None,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Refresh a missing contract from this account's Kite session, never another account."""
+        # The shared daily dump can lag new listings; refresh once per account/exchange before refusing protection.
+        cache_key = (monitor.owner_id, exchange)
+        instrument_key = (exchange, symbol)
+        now = time.monotonic()
+        cached = self._account_instrument_rows.get(cache_key)
+        if cached and now - cached[0] < INSTRUMENT_FALLBACK_CACHE_SECONDS:
+            refreshed = cached[1].get(instrument_key)
+            return (
+                refreshed or current,
+                None if refreshed else cached[2],
+            )
+
+        lock = self._account_instrument_locks.setdefault(cache_key, asyncio.Lock())
+        async with lock:
+            now = time.monotonic()
+            cached = self._account_instrument_rows.get(cache_key)
+            if cached and now - cached[0] < INSTRUMENT_FALLBACK_CACHE_SECONDS:
+                refreshed = cached[1].get(instrument_key)
+                return refreshed or current, None if refreshed else cached[2]
+            try:
+                kite = monitor.context.get("kite")
+                instruments_method = getattr(kite, "instruments", None)
+                if not callable(instruments_method):
+                    raise RuntimeError("Account Kite client cannot load instruments")
+                rows = await asyncio.wait_for(
+                    asyncio.to_thread(instruments_method, exchange),
+                    timeout=30,
+                )
+                refreshed = {
+                    (
+                        str(row.get("exchange") or "").upper(),
+                        str(row.get("tradingsymbol") or "").upper(),
+                    ): dict(row)
+                    for row in rows or []
+                    if isinstance(row, Mapping)
+                    and row.get("exchange")
+                    and row.get("tradingsymbol")
+                }
+                found = refreshed.get(instrument_key)
+                error = None if found else (
+                    "Kite instrument metadata is missing from the connected account's "
+                    "refreshed instrument master; no protection action was taken"
+                )
+                self._account_instrument_rows[cache_key] = (
+                    time.monotonic(), refreshed, error
+                )
+                return found or current, error
+            except Exception as exc:
+                logger.warning(
+                    "Auto RM could not refresh %s instruments for account %s (%s)",
+                    exchange,
+                    monitor.owner_id,
+                    type(exc).__name__,
+                )
+                error = (
+                    "Kite instrument metadata is missing and could not be refreshed; "
+                    "no protection action was taken"
+                )
+                self._account_instrument_rows[cache_key] = (
+                    time.monotonic(), {}, error
+                )
+                return current, error
 
     def _net_before_order(
         self,
@@ -2431,7 +2547,12 @@ class OrderExecutionRuntime:
         return False
 
     async def _set_feature_statuses(
-        self, monitor: _AccountMonitor, global_settings: Mapping[str, Any], latency: float | None
+        self,
+        monitor: _AccountMonitor,
+        global_settings: Mapping[str, Any],
+        latency: float | None,
+        *,
+        degraded_features: set[str] | frozenset[str] = frozenset(),
     ) -> None:
         for feature in ("kill_switch", "auto_rm"):
             if feature == "auto_rm" and monitor.account_settings[feature]["enabled"]:
@@ -2449,6 +2570,7 @@ class OrderExecutionRuntime:
                 status = "DEGRADED"
             else:
                 status = "MONITORING"
+            unresolved = 0
             if status in ("ACTIVE", "MONITORING"):
                 unresolved = await self.db.order_execution_events.count_documents({
                     "owner_id": monitor.owner_id,
@@ -2457,10 +2579,14 @@ class OrderExecutionRuntime:
                 })
                 if unresolved:
                     status = "DEGRADED"
+            if feature in degraded_features:
+                status = "DEGRADED"
             update = {"protection_status": status, "last_reconciled_at": datetime.now(timezone.utc)}
             if latency is not None:
                 update["average_latency_ms"] = latency
                 update["recent_latency_ms"] = latency
+            if feature not in degraded_features and not unresolved:
+                update["error"] = None
             await self._set_feature_status(monitor.owner_id, feature, status, **update)
 
     async def _set_starting(self, owner_id: str, features: list[str]) -> None:

@@ -157,7 +157,7 @@ def mount(api_router, *, require_admin, require_desk_user):
     @api_router.post("/adrs/test")
     async def adrs_test(_admin: bool = Depends(require_admin)):
         key = adr_mod._api_key_from_doc(await adr_mod.load_prefs(_db()))
-        return await adr_mod.test_connection(key)
+        return await adr_mod.test_connection(key, db=_db())
 
     @api_router.post("/adrs/poll")
     async def adrs_poll(_admin: bool = Depends(require_admin)):

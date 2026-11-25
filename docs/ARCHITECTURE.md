@@ -64,6 +64,11 @@ flowchart LR
 - Admin Journal period controls use configured enabled underlyings plus instruments with saved legs in the selected range. The year heatmap keeps individual broker-instrument rows; period net-after-charge amounts and percentages remain unavailable for one instrument because Kite charges are stored at whole-book level.
 - Index Impact and Index Risk use one short-lived, role-separated frontend event cache to coalesce duplicate requests. The backend concurrently reads event rows, constituents, metadata, and auth state; fuzzy matching narrows candidates before applying the existing match rules.
 - HTTP: `frontend/src/lib/api.js` (axios, admin/guest headers).
+- Dashboard ticker strips filter their display to the current
+  `enabled_indices` from `/config`; a disabled quote is not left visible as a
+  non-selectable chip. Admin Index Management reports the same tracker setting
+  used by `/config` and `/tickers`, rather than treating a potentially stale
+  registry flag as active desk state.
 - Membership screens: `AccountSettings.jsx` owns member preferences and billing, `MemberJournal.jsx` writes caller-scoped Pro journal rows, `AdminSubscriptions.jsx` is the admin member-control surface, and `AdminMembershipAnalytics.jsx` is the separate Admin growth/revenue overview. Admin plan configuration is separate from Public guest access.
 - Public trust pages route through `PublicLegalPage.jsx` at `/legal/terms`, `/legal/privacy`, `/legal/subscriptions`, and `/legal/risk`, and are linked from landing and sign-in footers. The pages describe current data/billing behavior, carry a visible publication-readiness notice, and explicitly do not claim to be complete legal advice or regulatory approval. Membership Analytics uses stacked mobile cards for wide reconciliation, cohort, and member tables so phones do not require sideways scrolling for those records.
 - Admin, member, and guest desk entry pass through `EntryTermsGate.jsx` before children render. The gate requires explicit checkbox acceptance for a dated terms revision, links to `/legal/terms`, blocks Escape and outside dismissal, and signs out on Decline. Browser storage acceptance is revision-stamped, so clearing storage or publishing a new revision requires acceptance again.

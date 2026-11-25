@@ -25,6 +25,11 @@ an unavailable service rather than a Public role. The browser preserves the
 last verified Admin view and session token while retrying; missing, invalid, or
 expired sessions continue to receive HTTP 401.
 
+When a protected Admin endpoint returns HTTP 401, the browser clears only the
+current tab's Admin session token and immediately refreshes `/auth/state`.
+Remember-me remains available to restore a valid session; HTTP 503 continues to
+preserve the current Admin session for retry.
+
 Admin Settings also treats a failed platform-configuration database read as a
 temporary service outage. It does not show editable defaults or attempt a
 save until the stored configuration can be loaded, preventing a partial

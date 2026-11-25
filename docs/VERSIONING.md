@@ -2,7 +2,7 @@
 
 Product **name** lives in **`APP_NAME`** at repo root (currently **StrikLenz**). Change that one line and rebuild; backend and UI read it.
 
-Product **version** lives in **`VERSION`** at repo root (currently **V24.26**). Display it as `V` + that number (`V24.26`).
+Product **Version** lives in **`VERSION`** at repo root (currently **V24.33**). Display it as `V` + that number (`V24.33`).
 
 Keep these in lockstep on every ship:
 

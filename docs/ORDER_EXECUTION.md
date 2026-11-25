@@ -63,6 +63,22 @@ Settings → Order Execution → Customize Admin and individual Public access.
 After changing it, save the policy. Turning the switch off and on is not a
 database migration and does not create missing account preferences.
 
+The status response already includes the authenticated account's current
+feature settings. The settings dialog uses those values immediately; event
+history and Auto RM positions load independently and cannot keep the editable
+settings form behind a spinner. A missing settings object uses the settings
+endpoint as a fallback. The shared Kite instrument map is cached for five
+minutes between reconciliations to avoid rebuilding it from the full dump on
+every pass; the per-account Kite refresh for a missing contract remains in
+place.
+
+The combined status endpoint reads the owner-level broker/runtime state once
+for both features, and a successful account-setting PUT returns the updated
+feature state so the dashboard does not issue a redundant status request.
+The PUT still waits for runtime owner synchronization before acknowledging a
+toggle; this keeps the OFF transition from appearing complete before its
+account monitor has been reconciled.
+
 If Admin controls are missing, check the saved
 `GET /api/admin/order-execution/settings` response for
 `settings.availability.kill_switch.admin` and
@@ -137,9 +153,12 @@ of browser connectivity.
   account; Auto RM Live mode manages protective orders only after broker
   reconciliation. Neither a mode label nor a saved setting means the runtime
   is ready: users must check the reported status and broker connection.
-- A feature is ACTIVE only after its account stream is connected and broker
-  orders, trades and positions reconcile successfully. Disconnects and
-  unverified actions are DEGRADED/RECONCILING, never success-shaped.
+- A feature is ACTIVE only after its account stream is connected, broker orders,
+  trades and positions reconcile successfully, and the current order-processing
+  pass has no unresolved quote/configuration failure. A successful general
+  reconciliation must not erase a per-order failure; a later successful retry
+  can clear it. Disconnects and unverified actions are DEGRADED/RECONCILING,
+  never success-shaped.
 - If a dialog reports that broker data or account configuration was invalid,
   reconnect Kite and verify the linked account before retrying. The server
   keeps the full exception traceback in its logs; `ORDER_EXECUTION_ALLOW_LIVE`
@@ -147,7 +166,15 @@ of browser connectivity.
 - Auto RM matches each candidate short option against Kite instrument metadata
   and reports its strike, option type, and expiry independently. Missing
   metadata is surfaced as DEGRADED; the runtime never guesses contract details
-  from a trading symbol or acts on an unresolved contract.
+  from a trading symbol or acts on an unresolved contract. If the shared daily
+  instrument dump has no matching eligible contract, the runtime refreshes the
+  exchange instrument master through that account's own Kite session and caches
+  the result for up to six hours. If the refreshed master still cannot resolve the
+  contract, protection remains DEGRADED and no order is submitted.
+- The account settings dialog keeps loaded settings visible while streamed
+  status changes refresh broker status, positions, or event history. Only its
+  initial settings read uses the loading view; a failed initial read shows an
+  explicit retry instead of an indefinite spinner.
 - Auto RM protects only broker-confirmed net short positions. Pending SELL
   orders and their filled/pending quantities are shown separately; unfilled
   quantity receives no stop until it is reflected in the broker's position.

@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { Pencil, Power, Trash2 } from "lucide-react";
 import GlobalMarketsSettings from "@/components/GlobalMarketsSettings";
-import { getAdrPollFeedback, isPositiveAdrThreshold } from "@/lib/adrAdmin";
+import { ADR_DAILY_BUDGET_MESSAGE, getAdrPollFeedback, isPositiveAdrThreshold } from "@/lib/adrAdmin";
 
 const blank = {
   company_name: "", indian_symbol: "", adr_symbol: "", exchange: "NYSE",
@@ -55,7 +55,13 @@ export default function AdrAdminModal({ open, onOpenChange }) {
     try {
       const { data } = await api.post("/adrs/test");
       if (data?.ok) toast.success("Connected");
-      else toast.error(data?.error || "Connection Failed");
+      else {
+        toast.error(
+          data?.error === "daily_budget_exhausted"
+            ? ADR_DAILY_BUDGET_MESSAGE
+            : data?.error || "Connection Failed"
+        );
+      }
     } catch (e) {
       toast.error(e?.response?.data?.detail || "Connection Failed");
     }
