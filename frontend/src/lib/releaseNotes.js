@@ -4,6 +4,59 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.52",
+    date: "2026-11-25",
+    user: [
+      "Overnight Hold can analyze the latest stored OI session after market close instead of reporting OI as unavailable.",
+    ],
+    admin: [
+      "The brief reads the existing /oi/{index}/change endpoint after polling closes; no Kite calls or polling changes were added.",
+    ],
+  },
+  {
+    version: "24.51",
+    date: "2026-11-25",
+    user: [
+      "OI Change chart controls use less space on phones, with smaller labels and a compact GEX button.",
+    ],
+    admin: [
+      "The control layout is responsive-only; desktop sizing and all chart actions and data behavior are unchanged.",
+    ],
+  },
+  {
+    version: "24.50",
+    date: "2026-11-25",
+    user: [
+      "The Admin Error log now shows clear loading and retry states and explains connection or timeout failures.",
+      "Opening a filtered Error log loads once; if its source is no longer available, the log safely falls back to all sources.",
+    ],
+    admin: [
+      "Added Mongo indexes for newest-first error listing and source-filtered listing. Error and mark-seen requests now use the shared 20-second timeout.",
+    ],
+  },
+  {
+    version: "24.49",
+    date: "2026-11-25",
+    user: [
+      "Auto RM and Kill Switch settings are easier to scan, with technical status tucked away until needed.",
+      "Mode and core settings stay up front; optional rules and activity remain available without competing with the main controls.",
+    ],
+    admin: [
+      "The account-level settings layout changed only presentation. Settings, confirmations, broker reconciliation, Admin/server safety gates, and execution behavior are unchanged.",
+    ],
+  },
+  {
+    version: "24.48",
+    date: "2026-11-25",
+    user: [
+      "The overnight carry panel keeps its text fully opaque while retaining the configured background translucency.",
+      "Long AI guidance now scrolls with the panel rather than in a nested scroll area.",
+    ],
+    admin: [
+      "The shared floating-popup behavior is unchanged; the carry-panel surface handles its own alpha to keep content readable.",
+    ],
+  },
+  {
     version: "24.47",
     date: "2026-11-25",
     user: [

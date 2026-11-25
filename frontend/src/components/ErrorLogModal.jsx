@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import AdminDialogNavigation from "@/components/AdminDialogNavigation";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ChevronDown, ChevronUp } from "lucide-react";
-import { api } from "@/lib/api";
+import { ChevronDown, ChevronUp, Loader2 } from "lucide-react";
+import { api, apiDetail } from "@/lib/api";
 import { errorSourceLabel, notifyErrorLogUnseenChanged } from "@/lib/errorLog";
 import { toast } from "sonner";
 
 const HIDDEN_SOURCES_KEY = "oiHiddenErrorSources";
+const ERROR_LOG_TIMEOUT_MS = 20_000;
+
 function readHiddenSources() {
   try {
     const raw = JSON.parse(localStorage.getItem(HIDDEN_SOURCES_KEY) || "[]");
@@ -37,6 +39,16 @@ function fmtDay(iso) {
   return String(iso).slice(0, 10);
 }
 
+function loadErrorMessage(error) {
+  if (["ECONNABORTED", "ETIMEDOUT"].includes(error?.code) || /timeout/i.test(error?.message || "")) {
+    return "The error log took too long to load. Check the backend connection and retry.";
+  }
+  if (error?.code === "ERR_NETWORK" || error?.message === "Network Error") {
+    return "Could not reach the server. Check your connection and retry.";
+  }
+  return apiDetail(error, "Could not load error log. Check the backend connection and retry.");
+}
+
 export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }) {
   const [rows, setRows] = useState([]);
   const [sources, setSources] = useState([]);
@@ -49,6 +61,9 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
   const [purgeDays, setPurgeDays] = useState(1);
   const [hiddenSources, setHiddenSources] = useState(readHiddenSources);
   const [hideMenuOpen, setHideMenuOpen] = useState(false);
+  const [markSeenError, setMarkSeenError] = useState("");
+  const loadRequestIdRef = useRef(0);
+  const initializedForOpenRef = useRef(false);
 
   const applyMeta = useCallback((data) => {
     if (typeof data?.stored === "number") setStored(data.stored);
@@ -57,34 +72,59 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
   }, []);
 
   const load = useCallback(async (source = srcFilter, hidden = hiddenSources) => {
+    const requestId = ++loadRequestIdRef.current;
     setLoading(true);
     setErr("");
+    setMarkSeenError("");
     try {
-      const params = { limit: 80 };
-      if (source) params.source = source;
-      if (hidden.length) params.hide_sources = hidden.join(",");
-      const r = await api.get("/errors", { params, timeout: 8000 });
-      setRows(r.data?.errors || []);
+      const requestErrors = (selectedSource) => {
+        const params = { limit: 80 };
+        if (selectedSource) params.source = selectedSource;
+        if (hidden.length) params.hide_sources = hidden.join(",");
+        return api.get("/errors", { params, timeout: ERROR_LOG_TIMEOUT_MS });
+      };
+      let r = await requestErrors(source);
+      if (requestId !== loadRequestIdRef.current) return;
+      let nextSrc = Array.isArray(r.data?.sources) ? r.data.sources.filter(Boolean) : [];
+      if (source && !nextSrc.includes(source)) {
+        setSrcFilter("");
+        r = await requestErrors("");
+        if (requestId !== loadRequestIdRef.current) return;
+        nextSrc = Array.isArray(r.data?.sources) ? r.data.sources.filter(Boolean) : [];
+      }
+
+      setRows(Array.isArray(r.data?.errors) ? r.data.errors : []);
       applyMeta(r.data);
-      const nextSrc = Array.isArray(r.data?.sources) ? r.data.sources.filter(Boolean) : [];
       setSources(nextSrc);
-      if (source && nextSrc.length && !nextSrc.includes(source)) setSrcFilter("");
       try {
-        const seen = await api.post("/errors/mark-seen", {}, { timeout: 8000 });
+        const seen = await api.post("/errors/mark-seen", {}, { timeout: ERROR_LOG_TIMEOUT_MS });
+        if (requestId !== loadRequestIdRef.current) return;
         notifyErrorLogUnseenChanged(seen.data?.unseen ?? 0);
-      } catch {
-        notifyErrorLogUnseenChanged(0);
+      } catch (error) {
+        if (requestId !== loadRequestIdRef.current) return;
+        setMarkSeenError(apiDetail(error, "Could not update the unread error count."));
       }
     } catch (e) {
-      setErr(e?.response?.data?.detail || "Could not load error log");
+      if (requestId !== loadRequestIdRef.current) return;
+      setErr(loadErrorMessage(e));
       setRows([]);
+      setSources([]);
+      setStored(null);
+      setOldest(null);
+      setNewest(null);
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestIdRef.current) setLoading(false);
     }
   }, [applyMeta, hiddenSources, srcFilter]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      loadRequestIdRef.current += 1;
+      initializedForOpenRef.current = false;
+      return;
+    }
+    if (initializedForOpenRef.current) return;
+    initializedForOpenRef.current = true;
     const source = initialSource || srcFilter;
     if (source !== srcFilter) setSrcFilter(source);
     load(source);
@@ -221,7 +261,12 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
             Flush all
           </Button>
         </div>
-        {err ? <p className="text-[12px] text-rose-600 whitespace-normal break-words">{err}</p> : null}
+        {err ? <p role="alert" data-testid="error-log-error" className="text-[12px] text-rose-600 whitespace-normal break-words">{err}</p> : null}
+        {markSeenError ? (
+          <p role="status" className="text-[11px] text-amber-700 whitespace-normal break-words">
+            Errors loaded, but the unread count could not be updated: {markSeenError}
+          </p>
+        ) : null}
         <div className="min-h-0 flex-1 overflow-auto rounded-md border border-slate-100 text-[11px]" data-testid="error-log-scroll">
           <table className="w-full min-w-[42rem] table-fixed">
             <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
@@ -246,6 +291,23 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
                   <td className="px-2 py-1 text-right font-mono-data">{row.count || 1}</td>
                 </tr>
               ))}
+              {loading && rows.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-2 py-6 text-center text-slate-500">
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      Loading errors…
+                    </span>
+                  </td>
+                </tr>
+              ) : null}
+              {!loading && err ? (
+                <tr>
+                  <td colSpan={5} className="px-2 py-6 text-center text-rose-700">
+                    Error entries are unavailable. Use Refresh to try again.
+                  </td>
+                </tr>
+              ) : null}
               {!loading && rows.length === 0 && !err ? (
                 <tr>
                   <td colSpan={5} className="px-2 py-6 text-center text-slate-400">

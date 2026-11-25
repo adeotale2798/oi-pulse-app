@@ -788,6 +788,16 @@ input[type="number"] {
   backdrop-filter: blur(10px);
 }
 
+/* Keep carry-brief text crisp; the opacity setting applies to its surface only. */
+.oi-configurable-popup.oi-carry-popup {
+  opacity: 1;
+  background-color: rgb(var(--oi-popup-bg-light-rgb) / var(--oi-popup-surface-opacity, 0.92));
+}
+
+.dark .oi-configurable-popup.oi-carry-popup {
+  background-color: rgb(var(--oi-popup-bg-dark-rgb) / var(--oi-popup-surface-opacity, 0.92));
+}
+
 .oi-position-mark-glow {
   animation: oi-position-mark-glow 8s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
   transform-box: fill-box;

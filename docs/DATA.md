@@ -73,7 +73,7 @@ held only in browser-tab memory; refreshing or closing the tab clears them.
 These imported cycle totals are not the saved daily journal P&L.
 Daily session P&L remains in `trade_journal` and is independent of cycle
 compaction and deletion.
-| `error_logs` | Uncaught API errors, `logger.exception`, and desk UI crashes (`POST /api/errors`). Admin `GET /api/errors`. Tokens redacted. Same fingerprint within 5 minutes increments `count`. |
+| `error_logs` | Uncaught API errors, `logger.exception`, and desk UI crashes (`POST /api/errors`). Admin `GET /api/errors`. Tokens redacted. Same fingerprint within 5 minutes increments `count`. Time and source/time indexes support newest-first listing and source filters. |
 | `admin_ui_state` | Per-admin UI watermarks (`_id` = admin username). `last_error_log_seen_at` drives the unseen Error Log badge (`GET /api/errors/unseen-count`, `POST /api/errors/mark-seen`). |
 | Constituents / events / holidays | Uploaded calendars & index members (`index_constituents`, `nse_events`, `nse_holidays`) — see [UPLOAD.md](./UPLOAD.md) for CSV columns and replace rules |
 
