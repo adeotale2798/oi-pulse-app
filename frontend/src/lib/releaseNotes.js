@@ -4,6 +4,16 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.35",
+    date: "2026-11-25",
+    user: [
+      "Auto RM can now recognize SENSEX option contracts from Kite metadata instead of incorrectly reporting them as unresolved.",
+    ],
+    admin: [
+      "The live desk index configuration now includes Kite exchange identifiers required by Auto RM's strict contract validator.",
+    ],
+  },
+  {
     version: "24.34",
     date: "2026-11-25",
     user: [

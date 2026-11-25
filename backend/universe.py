@@ -209,7 +209,7 @@ def is_pollable(uid: str) -> bool:
 
 
 def desk_index_config() -> Dict[str, Dict[str, Any]]:
-    """Shape consumed by oi_service / FastAPI (unchanged keys for the live desk)."""
+    """Keep Kite exchange metadata available for live contract validation."""
     out: Dict[str, Dict[str, Any]] = {}
     for uid in DESK_IDS:
         row = _BY_ID[uid]
@@ -217,6 +217,7 @@ def desk_index_config() -> Dict[str, Dict[str, Any]]:
             "quote_symbol": row["quote_symbol"],
             "quote_kind": row.get("quote_kind") or "index",
             "name": row["kite_name"],
+            "exchange": row["exchange"],
             "step": row["step"],
             "segment": row["segment"],
             "strikes_around_atm": row["strikes_around_atm"],
