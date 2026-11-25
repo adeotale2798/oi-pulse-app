@@ -366,10 +366,35 @@ async def _find_one_capped(coll, query, timeout=2.0):
         return None
 
 
+def _admin_session_error_detail(exc: BaseException) -> str:
+    detail = str(exc).strip()
+    detail = re.sub(
+        r"(?i)\b(mongodb(?:\+srv)?://)\S+",
+        r"\1[redacted]",
+        detail,
+    )
+    detail = re.sub(
+        r"(?i)\b(authorization)(\s*[:=]\s*)(?:Bearer|Basic)\s+\S+",
+        r"\1\2[redacted]",
+        detail,
+    )
+    detail = re.sub(
+        r"(?i)\b(api[_-]?key|api[_-]?secret|access[_-]?token|authorization|password|token)"
+        r"(\s*[:=]\s*)['\"]?[^\s,;'\"]+",
+        r"\1\2[redacted]",
+        detail,
+    )
+    detail = re.sub(r"(?i)\bBearer\s+\S+", "Bearer [redacted]", detail)
+    return detail[:240]
+
+
 async def _find_admin_session_capped(token: str):
     """Keep transient Mongo failures distinct from a genuinely invalid Admin token."""
     collection = getattr(db, "admin_sessions", None) if db is not None else None
     if collection is None:
+        logging.getLogger("server").error(
+            "Admin session lookup unavailable: admin_sessions collection is not configured"
+        )
         raise HTTPException(503, "Admin authentication is temporarily unavailable")
     try:
         try:
@@ -382,9 +407,18 @@ async def _find_admin_session_capped(token: str):
                 collection.find_one({"_id": token}),
                 timeout=2.0,
             )
+    except asyncio.TimeoutError as exc:
+        logging.getLogger("server").warning(
+            "Admin session lookup timed out (timeout_seconds=2.0)"
+        )
+        raise HTTPException(
+            503, "Admin authentication is temporarily unavailable"
+        ) from exc
     except Exception as exc:
         logging.getLogger("server").warning(
-            "Admin session lookup failed (%s)", type(exc).__name__
+            "Admin session lookup failed (%s): %s",
+            type(exc).__name__,
+            _admin_session_error_detail(exc),
         )
         raise HTTPException(
             503, "Admin authentication is temporarily unavailable"

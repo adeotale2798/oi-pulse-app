@@ -134,6 +134,17 @@ async def test_order_execution_audit_reads_only_admin_records_and_broker_snapsho
                     "created_at": datetime(2026, 11, 24, 10, 0, tzinfo=timezone.utc),
                 },
                 {
+                    "owner_id": "admin-owner",
+                    "feature": "kill_switch",
+                    "event_type": "kill_switch_check",
+                    "stage": "underlying_quote",
+                    "status": "FAILED",
+                    "error": "NetworkException: quote request timed out",
+                    "attempt_count": 2,
+                    "checks": [{"name": "underlying_quote", "passed": False}],
+                    "created_at": datetime(2026, 11, 24, 10, 1, tzinfo=timezone.utc),
+                },
+                {
                     "owner_id": "another-owner",
                     "feature": "kill_switch",
                     "status": "EXIT_SUBMITTED",
@@ -161,7 +172,11 @@ async def test_order_execution_audit_reads_only_admin_records_and_broker_snapsho
 
     assert result["date"] == "2026-11-24"
     assert result["read_only"] is True
-    assert len(result["events"]) == 1
+    assert len(result["events"]) == 2
+    attempt = next(event for event in result["events"] if event["event_type"] == "kill_switch_check")
+    assert attempt["status"] == "FAILED"
+    assert attempt["attempt_count"] == 2
+    assert attempt["checks"] == [{"name": "underlying_quote", "passed": False}]
     assert len(result["protections"]) == 1
     assert result["broker_snapshot"]["orders_available"] is True
     assert result["broker_snapshot"]["trades_available"] is True

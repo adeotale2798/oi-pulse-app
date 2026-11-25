@@ -4,6 +4,18 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.34",
+    date: "2026-11-25",
+    user: [
+      "The Admin execution audit now shows Kill Switch checks, Auto RM reconciliation outcomes, sanitized errors, and repeat counts.",
+      "A temporary Admin session-store outage is explained as an unavailable service with a retry action, not an invalid password.",
+    ],
+    admin: [
+      "Runtime check results are aggregated per account, feature, order/position, and IST day in the existing execution events collection; broker order evidence remains separate.",
+      "Admin session lookup logs now distinguish a two-second timeout from database exceptions and redact Mongo URIs and credential-like values.",
+    ],
+  },
+  {
     version: "24.33",
     date: "2026-11-25",
     user: [

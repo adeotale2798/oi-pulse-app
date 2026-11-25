@@ -76,7 +76,7 @@ describe("AdminOrderExecutionAudit", () => {
     expect(api.get).toHaveBeenCalledWith("/admin/order-execution/audit/today", { timeout: 20000 });
     expect(container.textContent).toContain("Daily execution audit");
     expect(container.textContent).toContain("PARTIALLY FILLED");
-    expect(container.textContent).toContain("no audit-specific database writes");
+    expect(container.textContent).toContain("runtime records are read-only here");
     expect(container.querySelector('[data-testid="execution-audit-table"]').className).toContain("xl:block");
     const cards = container.querySelector('[data-testid="execution-audit-cards"]');
     expect(cards.className).toContain("xl:hidden");
@@ -85,5 +85,84 @@ describe("AdminOrderExecutionAudit", () => {
     expect(cards.textContent).toContain("Kite statusOPEN");
     expect(cards.textContent).toContain("Trade fills1 / 4 qty");
     expect(cards.textContent).toContain("Cancel: CANCELLED");
+  });
+
+  it("renders failed runtime checks and attempt details on the audit page", async () => {
+    api.get.mockResolvedValue({
+      data: {
+        date: "2026-11-24",
+        read_only: true,
+        events: [{
+          feature: "kill_switch",
+          event_type: "kill_switch_check",
+          stage: "underlying_quote",
+          status: "FAILED",
+          broker_order_id: "buy-1",
+          tradingsymbol: "NIFTY-TEST",
+          error: "NetworkException: quote request timed out",
+          attempt_count: 2,
+          checks: [{ name: "underlying_quote", passed: false }],
+          created_at: "2026-11-24T05:00:00Z",
+        }],
+        broker_snapshot: {
+          orders_available: true,
+          trades_available: true,
+          orders: [],
+          trades: [],
+        },
+      },
+    });
+
+    await act(async () => {
+      root.render(<AdminOrderExecutionAudit />);
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("Eligibility checks");
+    expect(container.textContent).toContain("FAILED");
+    expect(container.textContent).toContain("NetworkException: quote request timed out");
+    expect(container.textContent).toContain("underlying quote: FAIL");
+    expect(container.textContent).toContain("Checks recorded: 2");
+  });
+
+  it("explains an Admin session lookup outage and offers retry", async () => {
+    api.get
+      .mockRejectedValueOnce({
+        response: {
+          status: 503,
+          data: { detail: "Admin authentication is temporarily unavailable" },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          date: "2026-11-24",
+          read_only: true,
+          events: [],
+          broker_snapshot: {
+            orders_available: false,
+            trades_available: false,
+            orders: [],
+            trades: [],
+          },
+        },
+      });
+
+    await act(async () => {
+      root.render(<AdminOrderExecutionAudit />);
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("not proof of an invalid password");
+    const retry = [...container.querySelectorAll("button")]
+      .find((button) => button.textContent.includes("Retry"));
+    expect(retry).toBeTruthy();
+
+    await act(async () => {
+      retry.click();
+      await Promise.resolve();
+    });
+
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("No Kill Switch or Auto RM records");
   });
 });

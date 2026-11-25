@@ -5,7 +5,7 @@ Version: repo-root ``VERSION``.
 """
 from pathlib import Path
 
-_VERSION_FALLBACK = "24.33"
+_VERSION_FALLBACK = "24.34"
 _NAME_FALLBACK = "StrikLenz"
 
 

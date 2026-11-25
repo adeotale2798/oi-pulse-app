@@ -23,7 +23,11 @@ An Admin-session database lookup failure is a temporary service outage, not an
 invalid login: protected Admin routes return HTTP 503 and `/auth/state` reports
 an unavailable service rather than a Public role. The browser preserves the
 last verified Admin view and session token while retrying; missing, invalid, or
-expired sessions continue to receive HTTP 401.
+expired sessions continue to receive HTTP 401. Session-store query timeouts are
+logged as timeouts; database exceptions include a sanitized type and message in
+server logs, with Mongo URIs and credential-like values redacted. The Admin
+audit page offers retry on HTTP 503 and explains that the saved session could
+not be verified rather than presenting the outage as a bad password.
 
 When a protected Admin endpoint returns HTTP 401, the browser clears only the
 current tab's Admin session token and immediately refreshes `/auth/state`.

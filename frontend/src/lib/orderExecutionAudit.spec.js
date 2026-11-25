@@ -120,4 +120,38 @@ describe("buildExecutionAuditRows", () => {
     expect(row.filledQuantity).toBeNull();
     expect(row.tradeCount).toBeNull();
   });
+
+  it("shows failed checks, sanitized errors, and per-subject evaluation counts", () => {
+    const [row] = buildExecutionAuditRows({
+      events: [{
+        feature: "kill_switch",
+        event_type: "kill_switch_check",
+        stage: "underlying_quote",
+        status: "FAILED",
+        error: "NetworkException: quote request timed out",
+        attempt_count: 3,
+        checks: [
+          { name: "recognized_index_option", passed: true, detail: "NIFTY" },
+          { name: "underlying_quote", passed: false },
+        ],
+        broker_order_id: "buy-1",
+        tradingsymbol: "NIFTY-TEST",
+      }],
+      broker_snapshot: { orders_available: true, trades_available: true },
+    });
+
+    expect(row).toMatchObject({
+      feature: "Kill Switch",
+      action: "Eligibility checks",
+      applicationStatus: "FAILED",
+      brokerStatus: "FAILED",
+      detail: "NetworkException: quote request timed out",
+      attemptCount: 3,
+      recordCountLabel: "Checks recorded",
+      checks: [
+        { name: "recognized_index_option", passed: true, detail: "NIFTY" },
+        { name: "underlying_quote", passed: false },
+      ],
+    });
+  });
 });

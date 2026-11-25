@@ -54,7 +54,9 @@ export function buildExecutionAuditRows(payload) {
       : null;
     const orderStatus = String(order?.status || "").toUpperCase();
     let brokerStatus;
-    if (order) {
+    if (input.statusOverride) {
+      brokerStatus = String(input.statusOverride).toUpperCase();
+    } else if (order) {
       if (orderStatus === "REJECTED") brokerStatus = "REJECTED";
       else if (orderStatus === "CANCELLED") {
         brokerStatus = filledQuantity > 0 ? "CANCELLED - PARTIAL FILL" : "CANCELLED";
@@ -99,6 +101,9 @@ export function buildExecutionAuditRows(payload) {
       tradeCount: snapshot.trades_available === true ? tradeSummary?.count || 0 : null,
       tradeQuantity: snapshot.trades_available === true ? tradeSummary?.quantity || 0 : null,
       detail: input.detail || order?.status_message || "",
+      checks: Array.isArray(input.checks) ? input.checks : [],
+      attemptCount: numeric(input.attemptCount),
+      recordCountLabel: input.recordCountLabel || "Evaluations recorded",
     };
     rows.push(row);
     if (orderId && !orderRowsById.has(orderId)) orderRowsById.set(orderId, row);
@@ -108,6 +113,35 @@ export function buildExecutionAuditRows(payload) {
     const feature = event.feature === "kill_switch" ? "Kill Switch" : "Auto RM";
     const status = String(event.status || event.event_type || "").toUpperCase();
     const detail = event.error || event.status_message || "";
+    if ([
+      "kill_switch_check",
+      "runtime_processing_error",
+      "auto_rm_attempt",
+    ].includes(String(event.event_type || ""))) {
+      addRow({
+        feature,
+        action: event.event_type === "kill_switch_check"
+          ? "Eligibility checks"
+          : event.event_type === "runtime_processing_error"
+            ? `Runtime error · ${event.stage || "processing"}`
+            : "Position reconciliation",
+        orderId: event.broker_order_id,
+        recordedAt: event.last_attempt_at || event.created_at,
+        symbol: event.trading_symbol || event.tradingsymbol,
+        applicationStatus: event.status,
+        statusOverride: event.status,
+        requestedQuantity: numeric(event.quantity),
+        detail,
+        checks: event.checks,
+        attemptCount: event.attempt_count,
+        recordCountLabel: event.event_type === "auto_rm_attempt"
+          ? "Reconciliations recorded"
+          : event.event_type === "runtime_processing_error"
+            ? "Errors recorded"
+            : "Checks recorded",
+      });
+      continue;
+    }
     if (event.feature === "kill_switch") {
       const triggerOrderId = orderIdOf(event.broker_order_id);
       if (triggerOrderId) {
@@ -121,6 +155,7 @@ export function buildExecutionAuditRows(payload) {
           cancellationStatus: event.cancellation_status,
           requestedQuantity: numeric(event.requested_quantity),
           detail,
+          checks: event.checks,
         });
       }
       const squareOffOrderId = orderIdOf(event.square_off_order_id);
@@ -135,6 +170,7 @@ export function buildExecutionAuditRows(payload) {
           applicationStatus: event.status,
           requestedQuantity: numeric(event.square_off_requested_quantity),
           detail,
+          checks: event.checks,
         });
       } else if (["ACTION_UNKNOWN", "EXIT_SUBMITTED", "DEGRADED"].includes(status)) {
         addRow({
@@ -153,6 +189,7 @@ export function buildExecutionAuditRows(payload) {
           recordedAt: event.created_at,
           applicationStatus: event.status,
           detail,
+          checks: event.checks,
         });
       }
       continue;
@@ -167,6 +204,7 @@ export function buildExecutionAuditRows(payload) {
       symbol: event.trading_symbol || event.tradingsymbol,
       applicationStatus: event.status,
       detail,
+      checks: event.checks,
     });
   }
 

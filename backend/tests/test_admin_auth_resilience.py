@@ -44,6 +44,52 @@ def test_admin_session_lookup_failure_is_retryable_not_invalid_credentials(monke
     assert exc_info.value.detail == "Admin authentication is temporarily unavailable"
 
 
+def test_admin_session_lookup_logs_sanitized_database_cause(monkeypatch):
+    class UnavailableAdminSessions:
+        async def find_one(self, _query, maxTimeMS=None):
+            raise RuntimeError(
+                "Mongo auth failed; mongodb+srv://operator:db-password@cluster.invalid/db "
+                "access_token=broker-token; Authorization: Bearer admin-bearer-secret"
+            )
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(admin_sessions=UnavailableAdminSessions()))
+    monkeypatch.setattr(server, "_is_local_dev_admin_bypass_request", lambda _request: False)
+    logged = []
+    monkeypatch.setattr(server.logger, "warning", lambda *args: logged.append(args))
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(server.require_admin(make_admin_request()))
+    template, args = logged[0][0], logged[0][1:]
+    log_message = template % args if args else template
+
+    assert exc_info.value.status_code == 503
+    assert "Admin session lookup failed (RuntimeError)" in log_message
+    assert "Mongo auth failed" in log_message
+    assert "db-password" not in log_message
+    assert "broker-token" not in log_message
+    assert "admin-bearer-secret" not in log_message
+    assert "admin-session-token" not in log_message
+
+
+def test_admin_session_lookup_timeout_is_logged_as_timeout(monkeypatch):
+    class SlowAdminSessions:
+        async def find_one(self, _query, maxTimeMS=None):
+            await asyncio.sleep(10)
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(admin_sessions=SlowAdminSessions()))
+    monkeypatch.setattr(server, "_is_local_dev_admin_bypass_request", lambda _request: False)
+    logged = []
+    monkeypatch.setattr(server.logger, "warning", lambda *args: logged.append(args))
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(server.require_admin(make_admin_request()))
+    template, args = logged[0][0], logged[0][1:]
+    log_message = template % args if args else template
+
+    assert exc_info.value.status_code == 503
+    assert "Admin session lookup timed out (timeout_seconds=2.0)" in log_message
+
+
 def test_auth_state_does_not_report_public_during_admin_session_store_outage(monkeypatch):
     class UnavailableAdminSessions:
         async def find_one(self, _query, maxTimeMS=None):

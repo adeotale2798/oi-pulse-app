@@ -24,6 +24,10 @@ flowchart LR
   anonymous fictional walkthrough never renders it. Admin setup actions remain
   Admin-only, while broker-position navigation is offered only when the caller
   is entitled to that page.
+- Order Execution stores day-scoped, account-isolated Kill Switch check and
+  Auto RM reconciliation summaries in its existing event collection. The
+  Admin audit joins those outcomes to the current Admin Kite order/trade
+  snapshot without creating a separate report collection.
 - The secondary desktop panel starts closed by default below 1280px, where the
   main desk and side panel otherwise compete for horizontal space. An explicit
   saved preference still wins, and users can reopen or resize the panel.

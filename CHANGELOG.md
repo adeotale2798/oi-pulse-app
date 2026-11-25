@@ -1,5 +1,12 @@
 # Changelog
 
+## V24.34 — 2026-11-25
+
+Show day-scoped Kill Switch checks, Auto RM position outcomes, sanitized
+runtime errors, and evaluation counts in the Admin execution audit. Distinguish
+Admin session-store timeouts/database failures from invalid credentials and
+provide an audit retry action.
+
 ## V24.33 — 2026-11-25
 
 Make Kill Switch and Auto RM toggles respond without a redundant follow-up

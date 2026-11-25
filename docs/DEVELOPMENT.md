@@ -57,10 +57,14 @@ before enabling live orders. Public members and guests access their own
 controls from the account profile menu only when Admin enables the feature;
 guests remain unable to submit live orders.
 The Admin menu's Daily execution audit is read-only and reconciles the day's
-existing app records with the Admin Kite orderbook and trade book; it creates
-no audit-specific database records. Phone and tablet Admin tools stay within
-the viewport and scroll internally; the audit uses complete stacked records
-below desktop width, including trade fills, tags, and broker/application status.
+runtime check summaries and existing app records with the Admin Kite orderbook
+and trade book. The runtime persists day-scoped check and per-position
+reconciliation summaries in the existing events collection; the audit page
+itself creates no report or separate collection. It shows sanitized errors,
+check outcomes, evaluation counts, and broker confirmation separately. Phone
+and tablet Admin tools stay within the viewport and scroll internally; the
+audit uses complete stacked records below desktop width, including trade fills,
+tags, and broker/application status.
 
 The authenticated live dashboard shows a dismissible, role-aware getting-started
 guide on its main page. Its browser-local dismissal is scoped by role, and its
