@@ -170,7 +170,10 @@ of browser connectivity.
   instrument dump has no matching eligible contract, the runtime refreshes the
   exchange instrument master through that account's own Kite session and caches
   the result for up to six hours. If the refreshed master still cannot resolve the
-  contract, protection remains DEGRADED and no order is submitted.
+  contract, protection remains DEGRADED and no order is submitted. The live desk
+  index configuration must carry the Kite exchange as well as the instrument
+  name and segment; otherwise valid Kite rows cannot be matched and Auto RM
+  remains DEGRADED.
 - The account settings dialog keeps loaded settings visible while streamed
   status changes refresh broker status, positions, or event history. Only its
   initial settings read uses the loading view; a failed initial read shows an

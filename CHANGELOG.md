@@ -1,5 +1,11 @@
 # Changelog
 
+## V24.35 — 2026-11-25
+
+Fix Auto RM contract recognition by including each desk index's Kite exchange
+in the shared index configuration. Existing SENSEX BFO options can now pass
+metadata validation instead of being marked DEGRADED before protection checks.
+
 ## V24.34 — 2026-11-25
 
 Show day-scoped Kill Switch checks, Auto RM position outcomes, sanitized

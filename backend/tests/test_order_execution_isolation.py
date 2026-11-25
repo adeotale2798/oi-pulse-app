@@ -19,6 +19,7 @@ from order_execution import (
     protective_order_tag,
 )
 from order_execution_runtime import OrderExecutionRuntime, _AccountMonitor
+from universe import desk_index_config
 
 
 class _AccountCollection:
@@ -913,14 +914,7 @@ async def test_auto_rm_refreshes_missing_bfo_metadata_from_the_account_kite_sess
         account_provider=lambda _owner: _async_value(None),
         settings_provider=lambda: _async_value({}),
         instrument_provider=lambda: [],
-        index_config_provider=lambda: {
-            "SENSEX": {
-                "name": "SENSEX",
-                "quote_kind": "index",
-                "exchange": "BFO",
-                "segment": "BFO-OPT",
-            },
-        },
+        index_config_provider=desk_index_config,
         live_gate=lambda _settings, _role: False,
     )
     settings = deepcopy(DEFAULT_ACCOUNT_SETTINGS)

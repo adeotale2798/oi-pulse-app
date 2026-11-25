@@ -32,6 +32,7 @@ from order_execution_runtime import (
     _order_update_for_source,
     runtime_error_message,
 )
+from universe import desk_index_config
 
 
 INDEX_CONFIGS = {
@@ -209,6 +210,28 @@ def test_instrument_resolution_uses_master_fields_not_symbol_spelling():
     assert recognized_index_option({**option, "name": "CRUDEOIL"}, INDEX_CONFIGS) is None
     assert recognized_index_option({**option, "instrument_token": 0}, INDEX_CONFIGS) is None
     assert recognized_index_option({**option, "expiry": None}, INDEX_CONFIGS) is None
+
+
+def test_sensex_option_resolves_against_live_desk_configuration():
+    option = {
+        "name": "SENSEX",
+        "exchange": "BFO",
+        "segment": "BFO-OPT",
+        "instrument_type": "PE",
+        "strike": 82500,
+        "expiry": "2026-11-26",
+        "instrument_token": 123,
+        "tradingsymbol": "SENSEX26NOV82500PE",
+    }
+
+    resolved = recognized_index_option(option, desk_index_config())
+
+    assert resolved is not None
+    assert resolved["index"] == "SENSEX"
+    assert resolved["exchange"] == "BFO"
+    assert resolved["segment"] == "BFO-OPT"
+    assert resolved["strike"] == 82500
+    assert resolved["option_type"] == "PE"
 
 
 def test_atm_math_and_kill_switch_eligibility_use_spot_and_config():
