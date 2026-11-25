@@ -245,6 +245,10 @@ describe("OrderExecutionControls", () => {
     expect(sectionNavigation.querySelector('a[href="#order-execution-core"]')).not.toBeNull();
     expect(sectionNavigation.querySelector('a[href="#order-execution-optional"]')).not.toBeNull();
     expect(dialog.querySelector("#order-execution-core").textContent).toContain("Core settings");
+    const technicalStatus = Array.from(dialog.querySelectorAll("details"))
+      .find((details) => details.querySelector("summary")?.textContent === "Technical status");
+    expect(technicalStatus).not.toBeUndefined();
+    expect(technicalStatus.open).toBe(false);
     expect(dialog.textContent).not.toContain("Loading account settings");
     expect(api.get).not.toHaveBeenCalledWith("/order-execution/kill-switch");
 
@@ -535,6 +539,10 @@ describe("OrderExecutionControls", () => {
     const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog.querySelector('[aria-label="Auto RM settings sections"]')).not.toBeNull();
     expect(dialog.querySelector("#order-execution-core").textContent).toContain("Protection trigger");
+    const technicalStatus = Array.from(dialog.querySelectorAll("details"))
+      .find((details) => details.querySelector("summary")?.textContent === "Technical status");
+    expect(technicalStatus).not.toBeUndefined();
+    expect(technicalStatus.open).toBe(false);
     expect(dialog.querySelector("#order-execution-optional summary").textContent)
       .toContain("Optional rules");
 

@@ -12972,6 +12972,8 @@ async def _ensure_mongo_indexes():
         await db.trade_cycles.create_index([("owner_id", 1), ("status", 1)])
         await db.trade_cycles.create_index([("owner_id", 1), ("entry_date", 1)])
         await db.trade_cycles.create_index([("owner_id", 1), ("exit_date", 1)])
+        await db.error_logs.create_index([("ts", -1)])
+        await db.error_logs.create_index([("source", 1), ("ts", -1)])
         await db.error_logs.create_index([("created_at", -1)])
         await db.error_logs.create_index([("fingerprint", 1), ("created_at", -1)])
         await db.error_logs.create_index("source")

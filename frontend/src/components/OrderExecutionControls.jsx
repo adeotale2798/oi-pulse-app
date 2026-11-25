@@ -642,7 +642,7 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
           <DialogHeader>
             <DialogTitle>{title} settings</DialogTitle>
             <DialogDescription>
-              These settings apply only to your connected broker account. Start with Monitor only, adjust the core settings, then save. Only Live mode can send broker orders, and it is available only when Admin safety checks are ready.
+              Settings apply only to this broker account. Monitor-only never sends orders; Live requires Admin and server safety checks.
             </DialogDescription>
           </DialogHeader>
 
@@ -659,10 +659,12 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div>
-                  <div className="text-sm font-semibold">Protection status <StatusBadge status={featureStatus?.status} /></div>
-                  <div className="mt-2 space-y-1 text-xs text-slate-600">
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    Protection status <StatusBadge status={featureStatus?.status} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
                     <div className="flex items-center gap-1" data-testid="order-execution-websocket-status">
                       {broker.connected ? <Wifi className="h-3.5 w-3.5 text-emerald-600" /> : <WifiOff className="h-3.5 w-3.5 text-rose-600" />}
                       Kite WebSocket <StatusBadge status={broker.connected ? "CONNECTED" : "DISCONNECTED"} />
@@ -672,31 +674,45 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                       <StatusBadge status={getReconciliationStatus(featureStatus)} />
                     </div>
                   </div>
-                  <nav
-                    aria-label={`${title} settings sections`}
-                    className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1"
-                  >
-                    {[
-                      ["order-execution-mode", "Mode"],
-                      ["order-execution-core", "Core settings"],
-                      ["order-execution-optional", "Optional rules"],
-                      ["order-execution-activity", "Activity"],
-                    ].map(([id, label]) => (
-                      <a
-                        key={id}
-                        href={`#${id}`}
-                        className="shrink-0 rounded-full border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:border-emerald-500 hover:text-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
-                      >
-                        {label}
-                      </a>
-                    ))}
-                  </nav>
                 </div>
-                <div className="text-right text-xs text-slate-500">
-                  <div>Last event: {eventTime(summary.last_event_at)}</div>
-                  <div>Last successful reconciliation: {summary.last_reconciled_at ? eventTime(summary.last_reconciled_at) : "Not completed yet"}</div>
-                  <div>Recent latency: {summary.recent_latency_ms ?? "—"} ms</div>
-                </div>
+                <nav
+                  aria-label={`${title} settings sections`}
+                  className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200 pt-2"
+                >
+                  {[
+                    ["order-execution-mode", "Mode"],
+                    ["order-execution-core", "Core settings"],
+                    ["order-execution-optional", "Optional rules"],
+                    ["order-execution-activity", "Activity"],
+                  ].map(([id, label]) => (
+                    <a
+                      key={id}
+                      href={`#${id}`}
+                      className="text-xs font-medium text-slate-600 underline-offset-2 hover:text-emerald-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+                    >
+                      {label}
+                    </a>
+                  ))}
+                </nav>
+                <details className="border-t border-slate-200 pt-2">
+                  <summary className="w-fit cursor-pointer text-xs font-medium text-slate-600 hover:text-slate-900">
+                    Technical status
+                  </summary>
+                  <dl className="mt-2 grid gap-2 text-xs text-slate-500 sm:grid-cols-3">
+                    <div>
+                      <dt>Last event</dt>
+                      <dd>{eventTime(summary.last_event_at)}</dd>
+                    </div>
+                    <div>
+                      <dt>Last successful reconciliation</dt>
+                      <dd>{summary.last_reconciled_at ? eventTime(summary.last_reconciled_at) : "Not completed yet"}</dd>
+                    </div>
+                    <div>
+                      <dt>Recent latency</dt>
+                      <dd>{summary.recent_latency_ms ?? "—"} ms</dd>
+                    </div>
+                  </dl>
+                </details>
               </div>
               {featureStatus?.settings?.enabled && featureStatus?.reconciliation?.reconciliation_stale && (
                 <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
@@ -714,7 +730,7 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
 
               <div id="order-execution-mode" className="scroll-mt-4">
                 <div className="mb-1 flex items-center gap-1">
-                  <span className="text-sm font-semibold text-slate-800">1. Choose how it acts</span>
+                  <span className="text-sm font-semibold text-slate-800">Action mode</span>
                   <InfoTip
                     title={`${title}: Monitor only vs Live`}
                     testId={`order-execution-mode-info-${activeFeature}`}
@@ -734,11 +750,11 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                   <option value="live" disabled={!featureStatus?.live_execution_available}>Live orders</option>
                 </select>
                 <p className="mt-1 text-xs text-slate-500">
-                  Monitor only records qualifying activity without placing orders. Live can send broker orders when all safety checks are ready.
+                  Monitor only never sends broker orders.
                 </p>
               </div>
               {!featureStatus?.live_execution_available && (
-                <p className="text-xs text-amber-700">Live orders are not available until the Admin and server safety gates are armed. Guest live orders are not supported. Monitor mode never submits broker orders.</p>
+                <p className="text-xs text-amber-700">Live orders are unavailable until Admin and server safety checks pass. Guest accounts cannot use Live orders.</p>
               )}
 
               <details className="rounded-xl border border-slate-200 px-3 py-2">
@@ -783,7 +799,7 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                 <div className="space-y-4">
                   <section id="order-execution-core" className="scroll-mt-4 space-y-4 rounded-xl border border-slate-200 p-3">
                     <div>
-                      <h3 className="text-sm font-semibold text-slate-800">2. Core settings</h3>
+                      <h3 className="text-sm font-semibold text-slate-800">Core settings</h3>
                       <p className="mt-1 text-xs text-slate-500">Choose which indices to watch and how close to spot a BUY order must be to qualify.</p>
                     </div>
                   <Field label="ATM exclusion (%)">
@@ -863,7 +879,7 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                 <div className="space-y-4">
                   <section id="order-execution-core" className="scroll-mt-4 space-y-4 rounded-xl border border-slate-200 p-3">
                     <div>
-                      <h3 className="text-sm font-semibold text-slate-800">2. Core settings</h3>
+                      <h3 className="text-sm font-semibold text-slate-800">Core settings</h3>
                       <p className="mt-1 text-xs text-slate-500">Protection trigger = average sell price × multiplier + extra premium. A trigger does not guarantee a fill.</p>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">

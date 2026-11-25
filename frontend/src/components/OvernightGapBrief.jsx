@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { X, Moon, AlertTriangle, Minimize2, Maximize2, Grip, GripHorizontal, AlignLeft, AlignCenter, AlignRight, Sparkles } from "lucide-react";
 import { api, fetchOIChange, fetchJournalPeriod, subscribeExtras } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
-import { isOiPolling } from "@/lib/marketTimes";
 import {
   CARRY_PANEL_WIDTH,
   CARRY_PANEL_HEIGHT,
@@ -477,16 +476,12 @@ export default function OvernightGapBrief({
     if (!active || minimized) return;
     const names = overnightBiasIndices(ist.weekday, activeIndex);
     if (!names.length) return;
-    const marketStatusRes = await api.get("/market/status").catch((error) => {
-      console.error("Carry brief market status failed; skipping OI refresh", error);
-      return null;
-    });
-    if (!isOiPolling(marketStatusRes?.data)) return;
     setLoading(true);
     try {
       const rows = [];
       for (const idx of names) {
         try {
+          // /change serves stored snapshots after close; this read does not resume OI polling.
           const data = await fetchOIChange(idx, 15, { also: "session" });
           const sessPrev = data?.also_windows?.session?.previous;
           const bias = sessionBiasFromSnapshots(data?.current, sessPrev);
@@ -714,14 +709,30 @@ export default function OvernightGapBrief({
 
   if (!active) return null;
 
-  const bandCls =
+  const bandTextCls =
     verdict.band === "DO_NOT_CARRY"
-      ? "border-rose-500 bg-rose-50 dark:bg-rose-950/40 text-rose-950 dark:text-rose-100"
+      ? "border-rose-500 text-rose-950 dark:text-rose-100"
       : verdict.band === "REDUCE"
-        ? "border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100"
+        ? "border-amber-500 text-amber-950 dark:text-amber-100"
         : verdict.band === "CHECK_DATA"
-          ? "border-slate-400 bg-slate-50 dark:bg-slate-900/80 text-slate-900 dark:text-slate-100"
-          : "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100";
+          ? "border-slate-400 text-slate-900 dark:text-slate-100"
+          : "border-emerald-500 text-emerald-950 dark:text-emerald-100";
+  const bandBgCls =
+    verdict.band === "DO_NOT_CARRY"
+      ? "bg-rose-50 dark:bg-rose-950/40"
+      : verdict.band === "REDUCE"
+        ? "bg-amber-50 dark:bg-amber-950/40"
+        : verdict.band === "CHECK_DATA"
+          ? "bg-slate-50 dark:bg-slate-900/80"
+          : "bg-emerald-50 dark:bg-emerald-950/40";
+  const popupSurfaceRgb =
+    verdict.band === "DO_NOT_CARRY"
+      ? { light: "255 241 242", dark: "76 5 25" }
+      : verdict.band === "REDUCE"
+        ? { light: "255 251 235", dark: "69 26 3" }
+        : verdict.band === "CHECK_DATA"
+          ? { light: "248 250 252", dark: "15 23 42" }
+          : { light: "236 253 245", dark: "2 44 34" };
 
   const bandLabel =
     verdict.band === "DO_NOT_CARRY"
@@ -761,7 +772,7 @@ export default function OvernightGapBrief({
           }
           expand();
         }}
-        className={`oi-configurable-popup fixed ${zIndexClass} md:bottom-3 flex items-center rounded-full border-2 shadow-lg text-xs font-semibold touch-none ${bandCls} ${
+        className={`oi-configurable-popup fixed ${zIndexClass} md:bottom-3 flex items-center rounded-full border-2 shadow-lg text-xs font-semibold touch-none ${bandTextCls} ${bandBgCls} ${
           iconOnly ? "p-2.5" : "gap-2 px-3 py-2"
         } ${bottomPx == null ? "bottom-[3.25rem] md:bottom-3" : ""}`}
         style={{ ...carryPosStyle, "--oi-popup-opacity": String(Math.max(60, Math.min(100, Number(popupOpacity) || 92)) / 100) }}
@@ -789,12 +800,14 @@ export default function OvernightGapBrief({
       data-testid="overnight-gap-brief"
       ref={boxRef}
       data-dock={dockHint}
-      className={`oi-configurable-popup fixed ${zIndexClass} md:bottom-3 flex flex-col rounded-xl border-2 shadow-lg ${bandCls} ${
+      className={`oi-configurable-popup oi-carry-popup fixed ${zIndexClass} md:bottom-3 flex flex-col rounded-xl border-2 shadow-lg ${bandTextCls} ${
         phoneOpen ? "left-3 right-3" : ""
       } ${bottomPx == null ? "bottom-[3.25rem] md:bottom-3" : ""}`}
       style={{
         ...carryPosStyle,
-        "--oi-popup-opacity": String(Math.max(60, Math.min(100, Number(popupOpacity) || 92)) / 100),
+        "--oi-popup-surface-opacity": String(Math.max(60, Math.min(100, Number(popupOpacity) || 92)) / 100),
+        "--oi-popup-bg-light-rgb": popupSurfaceRgb.light,
+        "--oi-popup-bg-dark-rgb": popupSurfaceRgb.dark,
         ...(phoneOpen
           ? { maxHeight: "calc(100vh - 80px)" }
           : {
@@ -893,7 +906,7 @@ export default function OvernightGapBrief({
 
         {guideText && carryAi && !phoneOpen ? (
           <div
-            className="rounded-md border border-emerald-300/80 bg-emerald-50/90 dark:bg-emerald-950/40 px-2 py-1.5 leading-snug font-medium max-h-48 overflow-y-auto"
+            className="rounded-md border border-emerald-300/80 bg-emerald-50/90 dark:bg-emerald-950/40 px-2 py-1.5 leading-snug font-medium"
             data-testid="overnight-gap-guide"
           >
             <div className="flex items-center gap-1 text-[10px] uppercase tracking-widest text-emerald-800 dark:text-emerald-200 mb-1 font-bold">

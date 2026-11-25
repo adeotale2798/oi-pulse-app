@@ -1,5 +1,36 @@
 # Changelog
 
+## V24.52 — 2026-11-25
+
+Overnight Hold now reads the latest stored session OI after polling closes, so
+the current session can still inform the overnight risk check. This read does
+not restart polling or request new Kite data.
+
+## V24.51 — 2026-11-25
+
+Compact the OI Change chart controls on phones with tighter row spacing,
+smaller labels, and a shorter GEX button. Desktop sizing and chart behavior are
+unchanged.
+
+## V24.50 — 2026-11-25
+
+Make the Admin Error log more reliable and easier to recover: index the
+newest-first listing, avoid duplicate source-filter loads, allow the standard
+request timeout, and show clear loading, connection, and retry states.
+
+## V24.49 — 2026-11-25
+
+Simplify the account-level Auto RM and Kill Switch settings dialogs. Technical
+status is collapsed by default, section links are lighter, and settings
+headings no longer use numbered steps. All controls and execution safety gates
+are unchanged.
+
+## V24.48 — 2026-11-25
+
+Improve the overnight carry panel readability: its opacity setting now affects
+only the background, and long AI guidance scrolls with the panel instead of
+creating a second nested scrollbar.
+
 ## V24.47 — 2026-11-25
 
 Remove the ATM/PCR/strike-count summary from the OI Change chart header. Restore

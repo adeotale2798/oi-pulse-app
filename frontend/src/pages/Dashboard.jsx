@@ -3203,8 +3203,8 @@ export default function Dashboard({ demoMode = false }) {
                 >
                   {(tabOn("oi-change")) && (
                     <TabsContent value="oi-change" className="mt-0">
-                      <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
-                      <div className="flex items-center gap-4 flex-wrap min-w-0">
+                      <div className="flex items-center justify-between mb-2 sm:mb-3 gap-2 sm:gap-3 flex-wrap">
+                      <div className="flex items-center gap-x-3 gap-y-1.5 sm:gap-4 flex-wrap min-w-0">
                         <PageBrandTitle
                           title={`OI Change on ${formatDayLabel(current?.timestamp)}`}
                           testId="oi-change-page-title"
@@ -3213,9 +3213,9 @@ export default function Dashboard({ demoMode = false }) {
                           <PopoverTrigger asChild>
                             <button
                               data-testid="btn-how-to-read"
-                              className="text-xs text-sky-600 hover:text-sky-700 hover:underline flex items-center gap-1"
+                              className="text-[11px] sm:text-xs text-sky-600 hover:text-sky-700 hover:underline flex items-center gap-1"
                             >
-                              <HelpCircle className="w-3 h-3" />
+                              <HelpCircle className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                               How to read this?
                             </button>
                           </PopoverTrigger>
@@ -3234,7 +3234,7 @@ export default function Dashboard({ demoMode = false }) {
                             </p>
                           </PopoverContent>
                         </Popover>
-                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+                        <label className="inline-flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs text-slate-700">
                           <Switch
                             data-testid="switch-show-oi"
                             checked={showOI}
@@ -3276,7 +3276,7 @@ export default function Dashboard({ demoMode = false }) {
                           <button
                             type="button"
                             data-testid="btn-gex-levels"
-                            className="sm:hidden inline-flex min-h-8 items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-2.5 text-[11px] font-semibold text-violet-800 active:bg-violet-100"
+                            className="sm:hidden inline-flex min-h-7 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 text-[11px] font-semibold text-violet-800 active:bg-violet-100"
                             onClick={() => setGexGuideOpen(true)}
                           >
                             <span aria-hidden="true">Γ</span>
@@ -3304,13 +3304,13 @@ export default function Dashboard({ demoMode = false }) {
                         <button
                           data-testid="btn-replay-change"
                           onClick={() => setReplayOpen((v) => !v)}
-                          className={`text-xs flex items-center gap-1 hover:underline ${
+                          className={`text-[11px] sm:text-xs flex items-center gap-1 hover:underline ${
                             replayOpen ? "text-sky-700 font-semibold" : "text-sky-600 hover:text-sky-700"
                           }`}
                         >
                           Replay Change
-                          <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-sky-100 text-sky-600">
-                            <Play className="w-2.5 h-2.5 fill-current" />
+                          <span className="inline-flex items-center justify-center w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-sky-100 text-sky-600">
+                            <Play className="w-2 h-2 sm:w-2.5 sm:h-2.5 fill-current" />
                           </span>
                         </button>
                       </div>

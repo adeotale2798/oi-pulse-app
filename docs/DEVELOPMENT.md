@@ -64,6 +64,10 @@ guests remain unable to submit live orders.
 Auto RM positions paused after a manual stop cancellation are resumed from a
 dedicated selector window; users can choose individual or all paused positions,
 and must verify each broker-confirmed stop after the request.
+The account-level settings dialogs show mode and core settings first; technical
+status is collapsed by default, while optional rules and activity remain
+available. This is presentation only and does not change account settings,
+confirmations, reconciliation, or execution safety gates.
 The Admin menu's Daily execution audit is read-only and reconciles the day's
 runtime check summaries and existing app records with the Admin Kite orderbook
 and trade book. The runtime persists day-scoped check and per-position
