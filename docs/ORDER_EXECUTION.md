@@ -204,6 +204,15 @@ of browser connectivity.
   expires after market close is deferred for the next trading session, while
   manual cancellation remains a pause signal. Auto RM does not automatically
   exit positions at day end; users must manage the open position and its stop.
+- Paused positions are managed from the separate **Resume paused protection**
+  window. The user can select individual positions or all paused positions,
+  review the contract and net-short quantity, then explicitly confirm the
+  request. `POST /api/order-execution/auto-rm/resume-batch` processes up to 100
+  selected positions per request and returns each result separately; the
+  dashboard batches larger selections and refreshes the runtime after each
+  group. A queued resume is not proof of protection: confirm that the position
+  reports Protected and that Kite shows an open stop. This action never closes
+  positions.
 - Users can preview fictional Kill Switch orders and Auto RM scale-in positions.
   The preview applies current preferences locally and never reads actual
   positions or submits broker orders.
@@ -258,7 +267,12 @@ outcome, sanitized error detail, last-attempt time, and number of recorded
 evaluations; this count is not a count of broker orders. Aggregating by day and
 order/position keeps repeated polling from creating an unbounded row per tick.
 The audit page itself is read-only and creates no separate report or
-audit-specific collection.
+audit-specific collection. It refreshes when the IST calendar day changes.
+At service startup and each IST midnight, prior-day `attempt:` summary
+documents are removed from the events collection. Canonical order-action
+events and protection mappings are retained because they prevent duplicate
+broker actions and represent active Auto RM state; they are not daily audit
+summaries.
 
 Order IDs and broker statuses are shown separately from the app's recorded
 outcome; filled and pending quantities come from the broker snapshot. Failed
@@ -268,7 +282,9 @@ the current orderbook, the page marks it unconfirmed rather than treating
 absence as proof that Kite rejected it. If the broker snapshot is unavailable,
 the page still shows app records and explicitly marks broker evidence
 unavailable. The endpoint is Admin-authenticated and never reads member or
-guest execution records.
+guest execution records. Mongo BSON datetimes are serialized as explicit UTC
+timestamps before reaching the browser; timezone-naive broker timestamp
+strings remain interpreted as IST.
 
 ## What the runtime does
 
@@ -290,6 +306,9 @@ short. It cancels and confirms any remaining eligible BUY quantity, reconciles
 the fills and exact symbol/product position again, and can exit no more than
 the confirmed newly opened long quantity still present. Missing or inconsistent
 broker data degrades the event instead of guessing an order size.
+If Kite's order submission acknowledgement is ambiguous, later account
+reconciliations check for the tagged square-off order and verify its order
+history; they do not submit a duplicate while the broker order remains absent.
 
 ### Auto RM
 
@@ -343,6 +362,10 @@ guests can open the account-scoped controls from their profile menu; their
 settings are saved and reloaded by authenticated user and broker account.
 Compact per-feature info icons show each feature's own next action and behavior
 without taking space from the header.
+Each account settings dialog starts with quick links for mode, core settings,
+optional rules, and recent activity. Admin policy uses matching section links
+for access, defaults, and Live readiness; optional rules remain available
+without crowding the basic setup.
 The Admin-only API Configuration page inventories outbound integrations, not
 internal application routes; internal order-execution routes are documented
 here and in the authenticated API module.

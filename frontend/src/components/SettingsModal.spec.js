@@ -114,6 +114,7 @@ const savedDesk = {
 };
 
 const orderExecutionPolicy = {
+  public_rollout_enabled: false,
   availability: {
     kill_switch: { admin: true, public: false },
     auto_rm: { admin: true, public: false },
@@ -146,6 +147,7 @@ const orderExecutionPolicy = {
   },
   live_execution_allowed: false,
   egress_ip_confirmed: false,
+  operator_readiness_confirmed: false,
 };
 
 describe("SettingsModal mobile layout and independent saves", () => {
@@ -202,6 +204,38 @@ describe("SettingsModal mobile layout and independent saves", () => {
       expect(action.className).toContain("w-full");
       expect(action.className).toContain("max-sm:flex-col");
     }
+  });
+
+  it("saves shared ATM distance guide settings from the Chart signals tile", async () => {
+    const modal = await renderAdminSettings();
+
+    await act(async () => {
+      modal.querySelector('[data-testid="settings-pane-signals"]').click();
+    });
+
+    const toggle = modal.querySelector('[data-testid="atm-distance-guides-enabled"]');
+    const interval = modal.querySelector('[data-testid="atm-distance-guide-interval"]');
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(interval.value).toBe("0.5");
+
+    await act(async () => toggle.click());
+    const setInputValue = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    ).set;
+    await act(async () => {
+      setInputValue.call(interval, "1");
+      interval.dispatchEvent(new Event("input", { bubbles: true }));
+      interval.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      modal.querySelector('[data-testid="btn-save-desk-settings"]').click();
+    });
+
+    expect(api.post).toHaveBeenCalledWith("/settings", expect.objectContaining({
+      atm_distance_guides_enabled: false,
+      atm_distance_guide_interval_pct: 1,
+    }));
   });
 
   it("adds Order Execution as the sixth Admin tile and loads its policy in that panel", async () => {

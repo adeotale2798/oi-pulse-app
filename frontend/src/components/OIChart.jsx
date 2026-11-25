@@ -5,6 +5,7 @@ import {
 import { readPositionsBook, subscribePositionsBook } from "@/lib/positionsBook";
 import { openOiMarks, formatMarkHover, isMarkNearAtm, strikeKey, peTopKey, ceTopKey } from "@/lib/oiPositionMarks";
 import { isPositionMarkGlowActive } from "@/lib/marketTimes";
+import { buildAtmDistanceGuides } from "@/lib/atmDistanceGuides";
 import DataLoadingState from "@/components/DataLoadingState";
 
 const PUT_GREEN = "#16A34A";
@@ -30,7 +31,7 @@ function formatTime(iso) {
   }
 }
 
-export default memo(function OIChart({ current, previous, mode, atm, showOI = true, currentTime, prevTime, signalsMap, compact = false, chartKey = "", index: indexProp, expiry: expiryProp, keepPositionMarkGlowAfterClose = true, positionMarkGlowPct = 1, loading = false, updating = false }) {
+export default memo(function OIChart({ current, previous, mode, atm, showOI = true, currentTime, prevTime, signalsMap, compact = false, chartKey = "", index: indexProp, expiry: expiryProp, keepPositionMarkGlowAfterClose = true, positionMarkGlowPct = 1, atmDistanceGuidesEnabled = false, atmDistanceGuideIntervalPct = 0.5, loading = false, updating = false }) {
   const spotPrice = current?.price ?? null;
   const spotPriceRef = useRef(spotPrice);
   spotPriceRef.current = spotPrice;
@@ -118,6 +119,11 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
       };
     }).filter(Boolean);
   }, [current, previous, markByStrike]);
+  const atmDistanceGuides = useMemo(() => buildAtmDistanceGuides({
+    atm,
+    strikes: data.map((item) => item.strike),
+    intervalPct: atmDistanceGuideIntervalPct,
+  }), [atm, data, atmDistanceGuideIntervalPct]);
 
   const [pressHold, setPressHold] = useState(false);
   const [touchTooltip, setTouchTooltip] = useState(false);
@@ -168,7 +174,10 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
   const hasMarks = data.some((d) => d.pe_tag || d.ce_tag);
   const tickEvery = compact && data.length > 12 ? 1 : 0;
   const chartH = compact ? "h-[280px]" : "h-[440px]";
-  const topPad = hasMarks ? (compact ? 36 : 44) : (compact ? 28 : 28);
+  const baseTopPad = hasMarks ? (compact ? 36 : 44) : (compact ? 28 : 28);
+  const hasDistanceGuides = atmDistanceGuidesEnabled && atmDistanceGuides.length > 0;
+  // Reserve space above the plot for outside labels only while the guides are active.
+  const topPad = hasDistanceGuides ? Math.max(baseTopPad, 36) : baseTopPad;
 
   const endPressHold = () => setPressHold(false);
   const onChartPointerDown = (e) => {
@@ -276,6 +285,23 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
               wrapperStyle={{ zIndex: 0 }}
               content={<CustomLegend showOI={showOI} compact={compact} hasMarks={hasMarks} />}
             />
+            {hasDistanceGuides && atmDistanceGuides.map((guide) => (
+              <ReferenceLine
+                key={`${guide.direction}-${guide.distancePct}`}
+                x={guide.strike}
+                stroke="#64748B"
+                strokeDasharray="2 4"
+                strokeWidth={1}
+                label={{
+                  value: guide.label,
+                  position: "top",
+                  fill: "#475569",
+                  fontSize: compact ? 8 : 9,
+                  fontFamily: "JetBrains Mono",
+                  offset: compact ? 10 : 12,
+                }}
+              />
+            ))}
             {atm && (
               <ReferenceLine
                 x={atm}

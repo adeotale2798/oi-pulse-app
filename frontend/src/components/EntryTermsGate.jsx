@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { ShieldCheck, Loader2, RefreshCw, WifiOff } from "lucide-react";
 import "@/styles/auth.css";
+import DataLoadingState from "@/components/DataLoadingState";
 import {
   Dialog,
   DialogContent,
@@ -59,7 +60,6 @@ function showTermsUpdatedNotice(revision) {
 }
 
 export function EntryTermsGate({ children }) {
-  const [terms, setTerms] = useState(null);
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -72,14 +72,13 @@ export function EntryTermsGate({ children }) {
   const loadTerms = useCallback(async () => {
     setLoading(true);
     try {
-      const { data: currentTerms } = await api.get("/legal/terms");
+      // The authenticated status response includes current content and acceptance state.
       let { data: currentStatus } = await api.get("/legal/terms/status");
       const legacyRevision = storedLegacyRevision();
       if (!currentStatus.has_previous_acceptance && legacyRevision) {
         await api.post("/legal/terms/migrate", { revision: legacyRevision });
         ({ data: currentStatus } = await api.get("/legal/terms/status"));
       }
-      setTerms(currentTerms);
       setStatus(currentStatus);
       setLoadError("");
       setRetryableError(false);
@@ -151,11 +150,7 @@ export function EntryTermsGate({ children }) {
   };
 
   if (loading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-200" aria-live="polite">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Checking current Terms…
-      </main>
-    );
+    return <DataLoadingState />;
   }
 
   if (loadError || !status) {
@@ -246,8 +241,8 @@ export function EntryTermsGate({ children }) {
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">
               Current Terms
             </p>
-            {terms?.content ? (
-              terms.content.split(/\n{2,}/).filter(Boolean).map((paragraph, index) => (
+            {status.content ? (
+              status.content.split(/\n{2,}/).filter(Boolean).map((paragraph, index) => (
                 <p key={`${index}-${paragraph.slice(0, 20)}`}>{paragraph}</p>
               ))
             ) : (

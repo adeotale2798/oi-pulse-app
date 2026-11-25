@@ -100,7 +100,7 @@ describe("OrderExecutionAdminSettings", () => {
     });
     await act(async () => {
       Array.from(container.querySelectorAll("summary"))
-        .find((summary) => summary.textContent.includes("Customize Admin and individual Public access"))
+        .find((summary) => summary.textContent.includes("Choose which audiences can see each feature"))
         .click();
     });
     await act(async () => {
@@ -140,7 +140,7 @@ describe("OrderExecutionAdminSettings", () => {
     });
     await act(async () => {
       Array.from(container.querySelectorAll("summary"))
-        .find((summary) => summary.textContent.includes("Customize Admin and individual Public access"))
+        .find((summary) => summary.textContent.includes("Choose which audiences can see each feature"))
         .click();
     });
     await act(async () => {
@@ -180,6 +180,10 @@ describe("OrderExecutionAdminSettings", () => {
 
     expect(container.textContent).toContain("Who can access it?");
     expect(container.textContent).toContain("New accounts: OFF · Monitor-only");
+    const policyNavigation = container.querySelector('[aria-label="Order Execution policy sections"]');
+    expect(policyNavigation.querySelector('a[href="#order-execution-access"]')).not.toBeNull();
+    expect(policyNavigation.querySelector('a[href="#order-execution-defaults"]')).not.toBeNull();
+    expect(policyNavigation.querySelector('a[href="#order-execution-live-readiness"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="advanced-order-execution-policy"]').open).toBe(false);
     expect(container.textContent).toContain("Checking…");
     expect(container.querySelector('[data-testid="order-execution-egress-health"]')).not.toBeNull();

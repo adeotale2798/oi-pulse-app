@@ -1,5 +1,75 @@
 # Changelog
 
+## V24.47 — 2026-11-25
+
+Remove the ATM/PCR/strike-count summary from the OI Change chart header. Restore
+the alert bell and percentage below the header and the last-pulled timestamp
+beside the chart title controls.
+
+## V24.46 — 2026-11-25
+
+Keep Admin execution-audit navigation in the current tab. The Admin session is
+tab-scoped, so opening the audit in a separate tab could lose authentication
+and send the user back to the dashboard.
+
+## V24.45 — 2026-11-25
+
+Reduce unused space above OI Change charts by bringing percentage labels closer
+to the plot. Move the ATM, PCR, and strike-range summary next to Replay Change
+in the chart header.
+
+## V24.44 — 2026-11-25
+
+Make Kill Switch and Auto RM settings easier to follow with core/optional
+grouping and quick section links. Execution audit shortcuts were updated here
+and restored to same-tab navigation in V24.46 to preserve Admin authentication.
+
+## V24.43 — 2026-11-25
+
+Auto RM now has a dedicated window to select one or all manually paused
+positions for protection-resume requests, with per-position results and clear
+confirmation that the action does not close positions.
+
+## V24.42 — 2026-11-25
+
+Align all ATM distance percentage labels on one horizontal line above the OI
+Change chart on both phone and desktop layouts.
+
+## V24.41 — 2026-11-25
+
+ATM distance guides now extend to the currently visible strike-range edges,
+including the nearest interval at each edge. Percentage labels sit above the
+plot so ATM data stays unobstructed; the redundant interval caption was removed.
+
+## V24.40 — 2026-11-25
+
+The OI Change chart can show signed dotted distance guides from ATM, with a
+default 0.5% interval. Admins can enable or disable the guides and configure
+the interval in Chart signals settings. Percentage targets snap to visible
+strikes, and compact labels fit the phone chart.
+
+## V24.39 — 2026-11-25
+
+Kill Switch now continues reconciling an ambiguous square-off acknowledgement
+against later Kite orderbook updates. It verifies a late-visible order without
+submitting a duplicate while Kite has not confirmed the original.
+
+## V24.38 — 2026-11-25
+
+The Admin execution audit now uses readable activity cards with search and
+feature/attention filters. Timestamps show 12-hour IST with AM/PM, and an open
+page refreshes to the new day's records at IST midnight. Prior-day daily
+attempt summaries are removed from MongoDB; action-idempotency records and
+active protection mappings are retained for execution safety.
+
+## V24.37 — 2026-11-25
+
+Post-login Terms verification now stays within the branded loading screen
+instead of displaying a separate Terms-check message. The gate uses the
+authenticated status response for current content and acceptance, reducing
+normal verification to one request while preserving retry and acceptance
+requirements.
+
 ## V24.36 — 2026-11-25
 
 Auto RM now recognizes valid Kite index-option rows whose documented `name`

@@ -1216,6 +1216,128 @@ async def test_auto_rm_resume_is_idempotent_and_owner_scoped(monkeypatch):
     assert refreshes == [owner_a]
 
 
+@pytest.mark.asyncio
+async def test_auto_rm_resume_batch_reports_partial_results_and_refreshes_once(monkeypatch):
+    owner_id = "member:user-a"
+    mappings = [
+        {
+            "owner_id": owner_id,
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "status": "PAUSED_BY_USER",
+            "replacement_pending": False,
+        },
+        {
+            "owner_id": owner_id,
+            "tradingsymbol": "SENSEX-TEST",
+            "product": "MIS",
+            "status": "PAUSED_BY_USER",
+            "replacement_pending": False,
+        },
+        {
+            "owner_id": "member:user-b",
+            "tradingsymbol": "OTHER-ACCOUNT-TEST",
+            "product": "NRML",
+            "status": "PAUSED_BY_USER",
+            "replacement_pending": False,
+        },
+    ]
+
+    class Protections:
+        async def find_one(self, query, _projection=None):
+            return deepcopy(next(
+                (mapping for mapping in mappings
+                 if all(mapping.get(key) == value for key, value in query.items())),
+                None,
+            ))
+
+        async def update_one(self, query, update):
+            for mapping in mappings:
+                if all(mapping.get(key) == value for key, value in query.items()):
+                    mapping.update(deepcopy(update.get("$set") or {}))
+                    for key in (update.get("$unset") or {}):
+                        mapping.pop(key, None)
+                    return SimpleNamespace(matched_count=1)
+            return SimpleNamespace(matched_count=0)
+
+    class Events:
+        def __init__(self):
+            self.rows = []
+
+        async def insert_one(self, row):
+            self.rows.append(deepcopy(row))
+
+    events = Events()
+    refreshes = []
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(
+            order_execution_protections=Protections(),
+            order_execution_events=events,
+        ),
+    )
+    monkeypatch.setattr(server, "_order_execution_identity", lambda _request: _async_value({
+        "owner_id": owner_id,
+        "role": "member",
+    }))
+    global_settings = deepcopy(DEFAULT_GLOBAL_SETTINGS)
+    global_settings["public_rollout_enabled"] = True
+    global_settings["availability"]["auto_rm"]["public"] = True
+    monkeypatch.setattr(
+        server, "_load_order_execution_settings", lambda: _async_value(global_settings)
+    )
+    account_settings = deepcopy(DEFAULT_ACCOUNT_SETTINGS)
+    account_settings["auto_rm"]["enabled"] = True
+    monkeypatch.setattr(
+        server, "_load_order_execution_account", lambda *_args: _async_value(account_settings)
+    )
+
+    async def record_refresh(refreshed_owner_id):
+        refreshes.append(refreshed_owner_id)
+
+    monkeypatch.setattr(server, "_refresh_order_execution_owner", record_refresh)
+    request = cast(Request, SimpleNamespace())
+    with pytest.raises(server.HTTPException) as confirmation_error:
+        await server.order_execution_auto_rm_resume_batch(
+            request,
+            {"positions": [{"tradingsymbol": "NIFTY-TEST", "product": "NRML"}]},
+        )
+    assert confirmation_error.value.status_code == 400
+    assert not events.rows
+    assert not refreshes
+
+    result = await server.order_execution_auto_rm_resume_batch(
+        request,
+        {
+            "confirm_resume": True,
+            "positions": [
+                {"tradingsymbol": "NIFTY-TEST", "product": "NRML"},
+                {"tradingsymbol": "SENSEX-TEST", "product": "MIS"},
+                {"tradingsymbol": "MISSING-TEST", "product": "NRML"},
+                {"tradingsymbol": "OTHER-ACCOUNT-TEST", "product": "NRML"},
+            ],
+        },
+    )
+
+    assert [item["outcome"] for item in result["results"]] == [
+        "REQUESTED",
+        "REQUESTED",
+        "FAILED",
+        "FAILED",
+    ]
+    assert result["requested_count"] == 2
+    assert result["already_requested_count"] == 0
+    assert result["failed_count"] == 2
+    assert [mapping["status"] for mapping in mappings] == [
+        "REARM_REQUESTED",
+        "REARM_REQUESTED",
+        "PAUSED_BY_USER",
+    ]
+    assert len(events.rows) == 2
+    assert refreshes == [owner_id]
+
+
 async def _async_none(*_args):
     return None
 

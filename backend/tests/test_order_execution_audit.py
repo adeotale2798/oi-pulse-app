@@ -54,6 +54,26 @@ class _ReadOnlyCollection:
         return _Cursor(rows)
 
 
+class _AttemptCollection:
+    def __init__(self, rows):
+        self.rows = deepcopy(rows)
+        self.query = None
+
+    async def delete_many(self, query):
+        self.query = deepcopy(query)
+        start = query["created_at"]["$lt"]
+        prefix = query["event_key"]["$regex"].removeprefix("^")
+        before = len(self.rows)
+        self.rows = [
+            row for row in self.rows
+            if not (
+                str(row.get("event_key") or "").startswith(prefix)
+                and row.get("created_at") < start
+            )
+        ]
+        return SimpleNamespace(deleted_count=before - len(self.rows))
+
+
 class _Kite:
     def __init__(self):
         self.orders_response = [
@@ -199,6 +219,49 @@ def test_order_execution_audit_uses_ist_calendar_day_boundaries():
     assert day == "2026-11-24"
     assert start == datetime(2026, 11, 23, 18, 30, tzinfo=timezone.utc)
     assert end == datetime(2026, 11, 24, 18, 30, tzinfo=timezone.utc)
+
+
+def test_order_execution_audit_normalizes_naive_mongo_datetimes_as_utc():
+    normalized = server._normalize_order_execution_audit_datetimes({
+        "created_at": datetime(2026, 11, 24, 8, 44),
+        "checks": [{"checked_at": datetime(2026, 11, 24, 8, 45, tzinfo=timezone.utc)}],
+        "broker_timestamp": "2026-11-24 08:44:00",
+    })
+
+    assert normalized["created_at"] == datetime(2026, 11, 24, 8, 44, tzinfo=timezone.utc)
+    assert normalized["checks"][0]["checked_at"].tzinfo == timezone.utc
+    assert normalized["broker_timestamp"] == "2026-11-24 08:44:00"
+
+
+@pytest.mark.asyncio
+async def test_order_execution_audit_cleanup_deletes_old_attempts_only(monkeypatch):
+    collection = _AttemptCollection([
+        {
+            "event_key": "attempt:old",
+            "created_at": datetime(2026, 11, 24, 18, 29, tzinfo=timezone.utc),
+        },
+        {
+            "event_key": "attempt:today",
+            "created_at": datetime(2026, 11, 24, 18, 31, tzinfo=timezone.utc),
+        },
+        {
+            "event_key": "ks:older-order-action",
+            "created_at": datetime(2026, 11, 23, 18, 29, tzinfo=timezone.utc),
+        },
+    ])
+    monkeypatch.setattr(
+        server, "db", SimpleNamespace(order_execution_events=collection)
+    )
+
+    deleted = await server._prune_old_order_execution_audit_attempts(
+        datetime(2026, 11, 24, 20, 0, tzinfo=timezone.utc)
+    )
+
+    assert deleted == 1
+    assert {row["event_key"] for row in collection.rows} == {
+        "attempt:today",
+        "ks:older-order-action",
+    }
 
 
 @pytest.mark.asyncio

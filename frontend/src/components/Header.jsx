@@ -41,6 +41,8 @@ import {
 const PRIVACY_LS_KEY = "oi_positions_privacy";
 const PRIVACY_EVENT = "oi-positions-privacy";
 const PRIVACY_MASK = "••••";
+// The Admin token is tab-scoped in sessionStorage, so audit navigation must keep this tab.
+const navigateToExecutionAudit = () => window.location.assign("/admin/order-execution-audit");
 
 function ErrorLogBadge({ count }) {
   const n = Number(count) || 0;
@@ -912,7 +914,7 @@ export default function Header({
             variant="outline"
             size="sm"
             className="rounded-sm min-h-11"
-            onClick={() => window.location.assign("/admin/order-execution-audit")}
+            onClick={navigateToExecutionAudit}
           >
             <ClipboardList className="w-4 h-4 mr-1.5" />
             Exec audit
@@ -1247,7 +1249,7 @@ export default function Header({
                   onSelect={(e) => {
                     e.preventDefault();
                     setAdminMenuOpen(false);
-                    window.location.assign("/admin/order-execution-audit");
+                    navigateToExecutionAudit();
                   }}
                 >
                   <ClipboardList className="w-4 h-4" />
@@ -1519,7 +1521,7 @@ export default function Header({
             variant="outline"
             size="sm"
             className="rounded-sm"
-            onClick={() => window.location.assign("/admin/order-execution-audit")}
+            onClick={navigateToExecutionAudit}
           >
             <ClipboardList className="w-4 h-4 mr-1.5" />
             Execution audit
