@@ -4,6 +4,121 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.47",
+    date: "2026-11-25",
+    user: [
+      "Removed the ATM, PCR, and strike-count summary from the OI Change header.",
+      "Restored the alert bell and percentage below the header, and the last-pulled time beside the chart title controls.",
+    ],
+    admin: [
+      "Only OI Change chart chrome changed; the selected strike window, alert threshold, and market-data behavior are unchanged.",
+    ],
+  },
+  {
+    version: "24.46",
+    date: "2026-11-25",
+    user: [
+      "The execution audit now opens in the current tab so your existing Admin session stays available.",
+    ],
+    admin: [
+      "Admin authentication remains tab-scoped; no session token is copied or persisted across tabs.",
+    ],
+  },
+  {
+    version: "24.45",
+    date: "2026-11-25",
+    user: [
+      "OI Change percentage labels now sit closer to the plot, reducing unused space above the chart.",
+      "ATM, PCR, and visible strike-range details now share the header line beside Replay Change.",
+    ],
+    admin: [
+      "Chart spacing and summary placement changed only in the UI; OI values, filters, and strike-range calculations are unchanged.",
+    ],
+  },
+  {
+    version: "24.44",
+    date: "2026-11-25",
+    user: [
+      "Kill Switch and Auto RM settings are grouped into core settings and optional rules, with quick links to move between sections.",
+    ],
+    admin: [
+      "Admin Order Execution policy has quick navigation for access, defaults, and Live readiness; all existing controls and safety gates are unchanged.",
+    ],
+  },
+  {
+    version: "24.43",
+    date: "2026-11-25",
+    user: [
+      "Auto RM now lets you choose individual or all manually paused positions in a dedicated Resume protection window.",
+      "Each resume request shows its own result, and the window reminds you to verify the broker stop before relying on protection.",
+    ],
+    admin: [
+      "Batch resume keeps account ownership checks and the explicit confirmation requirement; the API returns per-position outcomes and refreshes the runtime once per batch.",
+    ],
+  },
+  {
+    version: "24.42",
+    date: "2026-11-25",
+    user: [
+      "ATM distance percentage labels now share one horizontal line above the OI Change chart.",
+    ],
+    admin: [
+      "The label baseline is consistent on phone and desktop layouts.",
+    ],
+  },
+  {
+    version: "24.41",
+    date: "2026-11-25",
+    user: [
+      "ATM distance guides now span the visible strikes, with percentage labels above the OI Change plot instead of over chart data.",
+    ],
+    admin: [
+      "The interval caption was removed; the final guide at each chart edge snaps to the nearest visible strike.",
+    ],
+  },
+  {
+    version: "24.40",
+    date: "2026-11-25",
+    user: [
+      "The OI Change chart can show signed dotted distance guides from ATM, with a default 0.5% interval and compact labels on phones.",
+    ],
+    admin: [
+      "Chart signals settings now include a shared Admin toggle and interval control for ATM distance guides; targets snap to visible strikes and are omitted outside the displayed range.",
+    ],
+  },
+  {
+    version: "24.39",
+    date: "2026-11-25",
+    user: [
+      "Kill Switch now reconciles a square-off order that appears in Kite after an ambiguous acknowledgement instead of remaining stuck.",
+    ],
+    admin: [
+      "ACTION_UNKNOWN events re-enter the guarded reconciliation path; a missing broker order still blocks duplicate submission.",
+    ],
+  },
+  {
+    version: "24.38",
+    date: "2026-11-25",
+    user: [
+      "The Admin execution audit is easier to scan and search; timestamps now show 12-hour IST with AM/PM.",
+      "An open audit page refreshes to the new day's records at IST midnight.",
+    ],
+    admin: [
+      "Prior-day daily attempt summaries are deleted at startup and IST midnight; canonical action-idempotency events and active protection mappings are retained for safety.",
+      "Naive Mongo BSON datetimes are normalized as UTC before API serialization, without changing broker-local timestamp strings.",
+    ],
+  },
+  {
+    version: "24.37",
+    date: "2026-11-25",
+    user: [
+      "Post-login Terms verification now uses the usual branded loading screen instead of a separate checking message.",
+    ],
+    admin: [
+      "The authenticated Terms status response supplies both current content and acceptance state, avoiding a redundant sequential fetch while preserving fail-closed verification.",
+    ],
+  },
+  {
     version: "24.36",
     date: "2026-11-25",
     user: [

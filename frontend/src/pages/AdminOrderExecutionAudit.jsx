@@ -5,6 +5,8 @@ import { api } from "@/lib/api";
 import { buildExecutionAuditRows } from "@/lib/orderExecutionAudit";
 import { Button } from "@/components/ui/button";
 
+const IST = "Asia/Kolkata";
+
 function formatTime(value) {
   if (!value) return "—";
   const text = String(value);
@@ -13,15 +15,29 @@ function formatTime(value) {
     : `${text.replace(" ", "T")}+05:30`;
   const parsed = new Date(withTimezone);
   if (Number.isNaN(parsed.getTime())) return text;
-  return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
+  const formatted = new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST,
     day: "2-digit",
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-    hour12: false,
-  }).format(parsed);
+    hour12: true,
+  }).format(parsed).replace(/\b(am|pm)\b/i, (period) => period.toUpperCase());
+  return `${formatted} IST`;
+}
+
+function millisecondsUntilNextIstMidnight(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const part = (type) => Number(parts.find((item) => item.type === type)?.value);
+  // Calculate the boundary in UTC so the browser's local timezone cannot shift IST midnight.
+  const nextMidnightUtc = Date.UTC(part("year"), part("month") - 1, part("day") + 1) - (330 * 60 * 1000);
+  return Math.max(nextMidnightUtc - now.getTime() + 1000, 1000);
 }
 
 function statusClass(status) {
@@ -45,6 +61,12 @@ function statusClass(status) {
 
 function Quantity({ value }) {
   return value == null ? "—" : Number(value).toLocaleString("en-IN");
+}
+
+function needsAttention(row) {
+  return [row.applicationStatus, row.brokerStatus].some((status) =>
+    /FAIL|DEGRAD|REJECT|UNCONFIRM|UNAVAIL|UNKNOWN|PARTIAL/i.test(String(status || "")),
+  );
 }
 
 function CheckEvidence({ checks, applicationStatus }) {
@@ -76,85 +98,39 @@ function CheckEvidence({ checks, applicationStatus }) {
   );
 }
 
-function AuditRow({ row }) {
-  return (
-    <tr className="border-b border-slate-100 align-top last:border-0">
-      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-500">{formatTime(row.recordedAt)}</td>
-      <td className="px-3 py-3">
-        <div className="font-semibold text-slate-900">{row.feature}</div>
-        <div className="mt-1 text-xs text-slate-500">{row.action}</div>
-      </td>
-      <td className="px-3 py-3">
-        <div className="font-medium text-slate-900">{row.symbol || "—"}</div>
-        <div className="mt-1 text-xs text-slate-500">{row.side || "—"}</div>
-      </td>
-      <td className="px-3 py-3">
-        <div className="font-mono text-xs text-slate-800">{row.orderId || "No broker ID"}</div>
-        {row.tag && <div className="mt-1 text-[10px] text-slate-500">Tag: {row.tag}</div>}
-      </td>
-      <td className="px-3 py-3">
-        <span className={`inline-flex rounded-full border px-2 py-1 text-[10px] font-bold ${statusClass(row.brokerStatus)}`}>
-          {row.brokerStatus}
-        </span>
-        {row.rawBrokerStatus && row.rawBrokerStatus !== row.brokerStatus && (
-          <div className="mt-1 text-[10px] text-slate-500">Kite: {row.rawBrokerStatus}</div>
-        )}
-        {row.applicationStatus && (
-          <div className="mt-1 text-[10px] text-slate-500">App: {row.applicationStatus}</div>
-        )}
-        {row.cancellationStatus && (
-          <div className="mt-1 text-[10px] text-slate-500">Cancel: {row.cancellationStatus}</div>
-        )}
-      </td>
-      <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-700">
-        <div>Requested: <Quantity value={row.requestedQuantity} /></div>
-        <div className="mt-1">Filled: <Quantity value={row.filledQuantity} /></div>
-        <div className="mt-1">Pending: <Quantity value={row.pendingQuantity} /></div>
-        <div className="mt-1 text-slate-500">
-          Trades: {row.tradeCount == null ? "unavailable" : `${row.tradeCount} / ${Number(row.tradeQuantity || 0).toLocaleString("en-IN")} qty`}
-        </div>
-      </td>
-      <td className="max-w-xs px-3 py-3 text-xs text-slate-600">
-        {row.detail || "—"}
-        {row.attemptCount != null && <div className="mt-1">{row.recordCountLabel}: {row.attemptCount}</div>}
-        <CheckEvidence checks={row.checks} applicationStatus={row.applicationStatus} />
-      </td>
-    </tr>
-  );
-}
-
 function AuditCard({ row }) {
+  const hasEvidence = row.applicationStatus
+    || row.cancellationStatus
+    || row.rawBrokerStatus
+    || row.attemptCount != null
+    || row.checks.length > 0;
   return (
-    <article className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
-      <div className="flex items-start justify-between gap-3">
+    <article className="min-w-0 rounded-lg border border-slate-200 bg-white p-4">
+      <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-slate-900">{row.feature} · {row.action}</div>
-          <div className="mt-1 text-xs text-slate-500">{formatTime(row.recordedAt)}</div>
+          <div className="font-semibold text-slate-900">{row.feature}</div>
+          <div className="mt-0.5 text-xs text-slate-500">{row.action}</div>
+          <time className="mt-2 block text-xs text-slate-500">{formatTime(row.recordedAt)}</time>
         </div>
         <span className={`shrink-0 rounded-full border px-2 py-1 text-[10px] font-bold ${statusClass(row.brokerStatus)}`}>
           {row.brokerStatus}
         </span>
-      </div>
-      <div className="mt-3 grid min-w-0 grid-cols-2 gap-2 text-xs">
+      </header>
+      <div className="mt-4 grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-4">
         <div className="min-w-0">
-          <span className="text-slate-500">Symbol</span>
+          <span className="text-slate-500">Instrument</span>
           <div className="break-all font-medium text-slate-900">{row.symbol || "—"}</div>
         </div>
-        <div><span className="text-slate-500">Side</span><div className="font-medium text-slate-900">{row.side || "—"}</div></div>
-        <div className="col-span-2 min-w-0">
+        <div className="min-w-0"><span className="text-slate-500">Side</span><div className="font-medium text-slate-900">{row.side || "—"}</div></div>
+        <div className="col-span-2 min-w-0 sm:col-span-2">
           <span className="text-slate-500">Broker order</span>
           <div className="break-all font-mono text-slate-800">{row.orderId || "No broker ID"}</div>
           {row.tag && <div className="mt-1 break-all text-slate-500">Tag: {row.tag}</div>}
         </div>
-        {row.rawBrokerStatus && row.rawBrokerStatus !== row.brokerStatus && (
-          <div className="col-span-2">
-            <span className="text-slate-500">Kite status</span>
-            <div className="font-medium text-slate-900">{row.rawBrokerStatus}</div>
-          </div>
-        )}
-        <div><span className="text-slate-500">Requested</span><div className="font-medium"><Quantity value={row.requestedQuantity} /></div></div>
-        <div><span className="text-slate-500">Filled / pending</span><div className="font-medium"><Quantity value={row.filledQuantity} /> / <Quantity value={row.pendingQuantity} /></div></div>
-        <div className="col-span-2">
+        <div><span className="text-slate-500">Requested</span><div className="font-medium text-slate-900"><Quantity value={row.requestedQuantity} /></div></div>
+        <div><span className="text-slate-500">Filled</span><div className="font-medium text-slate-900"><Quantity value={row.filledQuantity} /></div></div>
+        <div><span className="text-slate-500">Pending</span><div className="font-medium text-slate-900"><Quantity value={row.pendingQuantity} /></div></div>
+        <div>
           <span className="text-slate-500">Trade fills</span>
           <div className="font-medium text-slate-900">
             {row.tradeCount == null
@@ -163,14 +139,27 @@ function AuditCard({ row }) {
           </div>
         </div>
       </div>
-      {(row.applicationStatus || row.cancellationStatus || row.detail || row.checks.length > 0) && (
-        <div className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-600">
-          {row.applicationStatus && <div>App: {row.applicationStatus}</div>}
-          {row.cancellationStatus && <div>Cancel: {row.cancellationStatus}</div>}
-          {row.detail && <div className="mt-1 break-words">{row.detail}</div>}
-          {row.attemptCount != null && <div className="mt-1">{row.recordCountLabel}: {row.attemptCount}</div>}
-          <CheckEvidence checks={row.checks} applicationStatus={row.applicationStatus} />
+      {row.detail && (
+        <div className="mt-4 break-words rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+          <div className="mb-1 font-semibold">Recorded detail</div>
+          {row.detail}
         </div>
+      )}
+      {hasEvidence && (
+        <details className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
+          <summary className="cursor-pointer font-medium text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">
+            Execution evidence
+          </summary>
+          <div className="mt-2 space-y-1">
+            {row.applicationStatus && <div>App: {row.applicationStatus}</div>}
+            {row.cancellationStatus && <div>Cancel: {row.cancellationStatus}</div>}
+            {row.rawBrokerStatus && row.rawBrokerStatus !== row.brokerStatus && (
+              <div>Kite status: {row.rawBrokerStatus}</div>
+            )}
+            {row.attemptCount != null && <div>{row.recordCountLabel}: {row.attemptCount}</div>}
+          <CheckEvidence checks={row.checks} applicationStatus={row.applicationStatus} />
+          </div>
+        </details>
       )}
     </article>
   );
@@ -182,6 +171,8 @@ export default function AdminOrderExecutionAudit() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [filter, setFilter] = useState("all");
+  const [searchTerm, setSearchTerm] = useState("");
 
   const loadAudit = useCallback(async () => {
     setLoading(true);
@@ -211,7 +202,42 @@ export default function AdminOrderExecutionAudit() {
     loadAudit();
   }, [loadAudit, refreshKey]);
 
+  useEffect(() => {
+    let active = true;
+    let timer;
+    const scheduleNextDayRefresh = () => {
+      timer = window.setTimeout(() => {
+        setData(null);
+        setFilter("all");
+        setSearchTerm("");
+        loadAudit().finally(() => {
+          if (active) scheduleNextDayRefresh();
+        });
+      }, millisecondsUntilNextIstMidnight());
+    };
+    scheduleNextDayRefresh();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [loadAudit]);
+
   const rows = useMemo(() => buildExecutionAuditRows(data), [data]);
+  const attentionCount = rows.filter(needsAttention).length;
+  const visibleRows = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (filter === "kill_switch" && row.feature !== "Kill Switch") return false;
+      if (filter === "auto_rm" && row.feature !== "Auto RM") return false;
+      if (filter === "attention" && !needsAttention(row)) return false;
+      if (!query) return true;
+      const searchable = [
+        row.feature, row.action, row.symbol, row.side, row.orderId, row.tag,
+        row.brokerStatus, row.applicationStatus, row.detail, JSON.stringify(row.checks),
+      ].join(" ").toLowerCase();
+      return searchable.includes(query);
+    });
+  }, [filter, rows, searchTerm]);
   const snapshot = data?.broker_snapshot || {};
   const filledCount = new Set(
     rows.filter((row) => row.filledQuantity > 0).map((row) => row.orderId),
@@ -261,8 +287,7 @@ export default function AdminOrderExecutionAudit() {
         <section className="mb-4 flex items-start gap-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
           <Activity className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            Read-only view. The runtime persists day-scoped check results and attempt counts for Kill Switch / Auto RM;
-            this page reads those records with today's Kite orderbook and trades. A missing orderbook match is unconfirmed, not assumed rejected.
+            Read-only view of this IST day's runtime records and Kite orderbook/trades. Daily attempt summaries are cleared at the next IST day boundary; order-action idempotency records and active Auto RM protection mappings are retained for safety.
           </p>
         </section>
 
@@ -326,11 +351,51 @@ export default function AdminOrderExecutionAudit() {
 
         <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
           <div className="border-b border-slate-200 px-4 py-3">
-            <h2 className="text-sm font-semibold">Kill Switch and Auto RM activity</h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold">Kill Switch and Auto RM activity</h2>
+              <span className="text-xs text-slate-500">Showing {visibleRows.length} of {rows.length}</span>
+            </div>
             <p className="mt-1 text-xs text-slate-500">
-              Broker status and quantities come from the current-day Kite snapshot; app status records what the protection runtime attempted or observed.
+              Broker status and quantities come from today's Kite snapshot. A missing orderbook match is unconfirmed, not assumed rejected.
             </p>
           </div>
+          {rows.length > 0 && (
+            <div className="flex flex-col gap-3 border-b border-slate-200 p-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter audit records">
+                {[
+                  ["all", `All (${rows.length})`],
+                  ["kill_switch", "Kill Switch"],
+                  ["auto_rm", "Auto RM"],
+                  ["attention", `Needs attention (${attentionCount})`],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={filter === value}
+                    onClick={() => setFilter(value)}
+                    className={`rounded-md border px-3 py-1.5 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 ${
+                      filter === value
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <label className="sm:w-80">
+                <span className="sr-only">Search audit records</span>
+                <input
+                  type="search"
+                  aria-label="Search audit records"
+                  value={searchTerm}
+                  onChange={(event) => setSearchTerm(event.target.value)}
+                  placeholder="Search symbol, order ID, or error"
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                />
+              </label>
+            </div>
+          )}
           {loading && !data ? (
             <div className="p-8 text-center text-sm text-slate-500">Loading today's audit…</div>
           ) : rows.length === 0 ? (
@@ -339,28 +404,14 @@ export default function AdminOrderExecutionAudit() {
                 ? "Audit data could not be loaded. Retry to check the Admin session and database connection."
                 : "No Kill Switch or Auto RM records were found for this IST day."}
             </div>
+          ) : visibleRows.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500">
+              No records match these filters. Clear the search or choose another filter.
+            </div>
           ) : (
-            <>
-              <div className="hidden overflow-x-auto xl:block" data-testid="execution-audit-table">
-                <table className="w-full min-w-[1100px] text-left">
-                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2 font-semibold">Time (IST)</th>
-                      <th className="px-3 py-2 font-semibold">Feature / action</th>
-                      <th className="px-3 py-2 font-semibold">Instrument</th>
-                      <th className="px-3 py-2 font-semibold">Broker order</th>
-                      <th className="px-3 py-2 font-semibold">Broker / app status</th>
-                      <th className="px-3 py-2 font-semibold">Quantity evidence</th>
-                      <th className="px-3 py-2 font-semibold">Details</th>
-                    </tr>
-                  </thead>
-                  <tbody>{rows.map((row) => <AuditRow key={row.id} row={row} />)}</tbody>
-                </table>
-              </div>
-              <div className="space-y-2 p-3 xl:hidden" data-testid="execution-audit-cards">
-                {rows.map((row) => <AuditCard key={row.id} row={row} />)}
-              </div>
-            </>
+            <div className="grid gap-3 p-3 lg:grid-cols-2" data-testid="execution-audit-records">
+              {visibleRows.map((row) => <AuditCard key={row.id} row={row} />)}
+            </div>
           )}
         </section>
 

@@ -1594,6 +1594,8 @@ class SettingsIn(BaseModel):
     show_writer_defense: Optional[bool] = None  # Writer Defense map on Open Interest tab
     show_suggestion: Optional[bool] = None  # Admin-only OI posture suggestion card
     show_chart_signals: Optional[bool] = None  # Gamma wall / institution CE·PE chips under OI Change chart
+    atm_distance_guides_enabled: Optional[bool] = None  # Signed percent-distance guides on OI Change chart
+    atm_distance_guide_interval_pct: Optional[float] = None  # Guide spacing, 0.25–2.0% in 0.25% steps
     position_mark_glow_after_close: Optional[bool] = None  # Keep near-ATM position ring after configured close
     position_mark_glow_pct: Optional[float] = None  # Glow S/L only within this % of spot
     alert_toast_opacity: Optional[int] = None  # Desktop in-app alert translucency
@@ -2395,6 +2397,19 @@ async def update_settings(payload: SettingsIn, _admin: bool = Depends(require_ad
         if v < 0.01 or v > 5:
             raise HTTPException(400, "position_mark_glow_pct must be between 0.01 and 5")
         patch["position_mark_glow_pct"] = v
+    if "atm_distance_guide_interval_pct" in patch:
+        v = float(patch["atm_distance_guide_interval_pct"])
+        if (
+            not math.isfinite(v)
+            or v < 0.25
+            or v > 2
+            or abs(v * 4 - round(v * 4)) > 1e-8
+        ):
+            raise HTTPException(
+                400,
+                "atm_distance_guide_interval_pct must be between 0.25 and 2 in 0.25% steps",
+            )
+        patch["atm_distance_guide_interval_pct"] = v
     for key in ("alert_toast_opacity", "overnight_popup_opacity", "market_intel_popup_opacity", "indicative_popup_opacity"):
         if key not in patch:
             continue
@@ -4600,6 +4615,8 @@ async def get_config(request: Request):
         # Recommendation availability is disclosed only to the authenticated Admin desk.
         "show_suggestion": bool(s.get("show_suggestion")) if is_admin else False,
         "show_chart_signals": bool(s.get("show_chart_signals", False)),
+        "atm_distance_guides_enabled": s.get("atm_distance_guides_enabled", True) is not False,
+        "atm_distance_guide_interval_pct": float(s.get("atm_distance_guide_interval_pct") or 0.5),
         "position_mark_glow_after_close": s.get("position_mark_glow_after_close", True) is not False,
         "position_mark_glow_pct": float(s.get("position_mark_glow_pct") or 1.0),
         "alert_toast_opacity": max(60, min(100, int(s.get("alert_toast_opacity") or 90))),
@@ -12106,6 +12123,84 @@ async def order_execution_auto_rm_positions(request: Request):
     }
 
 
+async def _order_execution_auto_rm_resume_position(
+    owner_id: str, symbol: str, product: str
+) -> bool:
+    query = {
+        "owner_id": owner_id,
+        "tradingsymbol": symbol,
+        "product": product,
+        "status": "PAUSED_BY_USER",
+    }
+    try:
+        mapping = await db.order_execution_protections.find_one(query, {"_id": 0})
+    except Exception as exc:
+        logger.exception("Could not check Auto RM protection before resume")
+        raise HTTPException(503, "Protection status could not be checked") from exc
+    if mapping is None:
+        try:
+            existing = await db.order_execution_protections.find_one(
+                {
+                    "owner_id": owner_id,
+                    "tradingsymbol": symbol,
+                    "product": product,
+                },
+                {"_id": 0, "status": 1},
+            )
+        except Exception as exc:
+            logger.exception("Could not check existing Auto RM resume request")
+            raise HTTPException(503, "Protection status could not be checked") from exc
+        if existing and existing.get("status") == "REARM_REQUESTED":
+            return False
+        raise HTTPException(404, "No user-paused protection exists for this position")
+    now = datetime.now(timezone.utc)
+    try:
+        update_result = await db.order_execution_protections.update_one(
+            query,
+            {
+                "$set": {
+                    "status": "REARM_REQUESTED",
+                    "replacement_pending": True,
+                    "retry_count": 0,
+                    "error": None,
+                    "updated_at": now,
+                },
+                "$unset": {"suppressed_by_user_at": ""},
+            },
+        )
+        if getattr(update_result, "matched_count", 1) == 0:
+            # A concurrent resume may have changed the mapping after the initial read.
+            existing = await db.order_execution_protections.find_one(
+                {
+                    "owner_id": owner_id,
+                    "tradingsymbol": symbol,
+                    "product": product,
+                },
+                {"_id": 0, "status": 1},
+            )
+            if existing and existing.get("status") == "REARM_REQUESTED":
+                return False
+            raise HTTPException(404, "No user-paused protection exists for this position")
+        await db.order_execution_events.insert_one({
+            "event_key": hashlib.sha256(
+                f"{owner_id}:auto-rm-resume:{symbol}:{product}:{now.isoformat()}".encode()
+            ).hexdigest(),
+            "owner_id": owner_id,
+            "feature": "auto_rm",
+            "event_type": "protection_resume_requested",
+            "trading_symbol": symbol,
+            "product": product,
+            "status": "REARM_REQUESTED",
+            "created_at": now,
+        })
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not request Auto RM protection resume")
+        raise HTTPException(503, "Protection resume request could not be saved") from exc
+    return True
+
+
 @api_router.post("/order-execution/auto-rm/resume")
 async def order_execution_auto_rm_resume(request: Request, payload: dict):
     if db is None:
@@ -12125,57 +12220,85 @@ async def order_execution_auto_rm_resume(request: Request, payload: dict):
     product = str(payload.get("product") or "").strip()
     if not symbol or len(symbol) > 64 or not product or len(product) > 32:
         raise HTTPException(400, "A valid trading symbol and product are required")
-    query = {
-        "owner_id": identity["owner_id"],
-        "tradingsymbol": symbol,
-        "product": product,
-        "status": "PAUSED_BY_USER",
-    }
-    mapping = await db.order_execution_protections.find_one(query, {"_id": 0})
-    if mapping is None:
-        existing = await db.order_execution_protections.find_one(
-            {
-                "owner_id": identity["owner_id"],
-                "tradingsymbol": symbol,
-                "product": product,
-            },
-            {"_id": 0, "status": 1},
-        )
-        if existing and existing.get("status") == "REARM_REQUESTED":
-            return {"status": "REARM_REQUESTED"}
-        raise HTTPException(404, "No user-paused protection exists for this position")
-    now = datetime.now(timezone.utc)
-    try:
-        await db.order_execution_protections.update_one(
-            query,
-            {
-                "$set": {
-                    "status": "REARM_REQUESTED",
-                    "replacement_pending": True,
-                    "retry_count": 0,
-                    "error": None,
-                    "updated_at": now,
-                },
-                "$unset": {"suppressed_by_user_at": ""},
-            },
-        )
-        await db.order_execution_events.insert_one({
-            "event_key": hashlib.sha256(
-                f"{identity['owner_id']}:auto-rm-resume:{symbol}:{product}:{now.isoformat()}".encode()
-            ).hexdigest(),
-            "owner_id": identity["owner_id"],
-            "feature": "auto_rm",
-            "event_type": "protection_resume_requested",
-            "trading_symbol": symbol,
-            "product": product,
-            "status": "REARM_REQUESTED",
-            "created_at": now,
-        })
-    except Exception as exc:
-        logger.exception("Could not request Auto RM protection resume")
-        raise HTTPException(503, "Protection resume request could not be saved") from exc
-    await _refresh_order_execution_owner(identity["owner_id"])
+    changed = await _order_execution_auto_rm_resume_position(
+        identity["owner_id"], symbol, product
+    )
+    if changed:
+        await _refresh_order_execution_owner(identity["owner_id"])
     return {"status": "REARM_REQUESTED"}
+
+
+@api_router.post("/order-execution/auto-rm/resume-batch")
+async def order_execution_auto_rm_resume_batch(request: Request, payload: dict):
+    if db is None:
+        raise HTTPException(503, "Database unavailable")
+    if payload.get("confirm_resume") is not True:
+        raise HTTPException(400, "Explicit confirmation is required to resume protection")
+    identity = await _order_execution_identity(request)
+    global_settings = await _load_order_execution_settings()
+    if not feature_is_available("auto_rm", identity["role"], global_settings):
+        raise HTTPException(403, "Auto RM is not available")
+    account = await _load_order_execution_account(
+        identity["owner_id"], global_settings, identity
+    )
+    if not account["auto_rm"]["enabled"]:
+        raise HTTPException(400, "Enable Auto RM for this account before resuming protection")
+
+    raw_positions = payload.get("positions")
+    if not isinstance(raw_positions, list) or not raw_positions:
+        raise HTTPException(400, "Select at least one paused position")
+    if len(raw_positions) > 100:
+        raise HTTPException(400, "Resume at most 100 positions in one request")
+    positions = []
+    seen_positions = set()
+    for item in raw_positions:
+        if not isinstance(item, dict):
+            raise HTTPException(400, "Each selected position must include its symbol and product")
+        symbol = str(item.get("tradingsymbol") or "").strip().upper()
+        product = str(item.get("product") or "").strip()
+        if not symbol or len(symbol) > 64 or not product or len(product) > 32:
+            raise HTTPException(400, "Each selected position must include a valid symbol and product")
+        position_key = (symbol, product)
+        if position_key in seen_positions:
+            raise HTTPException(400, "A position may only be selected once")
+        seen_positions.add(position_key)
+        positions.append({"tradingsymbol": symbol, "product": product})
+
+    results = []
+    refresh_needed = False
+    # Keep stale selections isolated so one missing position cannot block the rest.
+    for position in positions:
+        try:
+            changed = await _order_execution_auto_rm_resume_position(
+                identity["owner_id"],
+                position["tradingsymbol"],
+                position["product"],
+            )
+        except HTTPException as exc:
+            results.append({
+                **position,
+                "outcome": "FAILED",
+                "detail": str(exc.detail),
+            })
+            refresh_needed = refresh_needed or exc.status_code >= 500
+            continue
+        results.append({
+            **position,
+            "outcome": "REQUESTED" if changed else "ALREADY_REQUESTED",
+            "status": "REARM_REQUESTED",
+        })
+        refresh_needed = refresh_needed or changed
+
+    if refresh_needed:
+        await _refresh_order_execution_owner(identity["owner_id"])
+    return {
+        "results": results,
+        "requested_count": sum(item["outcome"] == "REQUESTED" for item in results),
+        "already_requested_count": sum(
+            item["outcome"] == "ALREADY_REQUESTED" for item in results
+        ),
+        "failed_count": sum(item["outcome"] == "FAILED" for item in results),
+    }
 
 
 @api_router.get("/order-execution/broker-health")
@@ -12226,6 +12349,57 @@ def _order_execution_audit_day_window(
         start_ist.astimezone(timezone.utc),
         end_ist.astimezone(timezone.utc),
     )
+
+
+def _normalize_order_execution_audit_datetimes(value):
+    if isinstance(value, datetime):
+        # Motor's default naive BSON datetimes are UTC; Kite timestamp strings remain untouched.
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+    if isinstance(value, list):
+        return [_normalize_order_execution_audit_datetimes(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _normalize_order_execution_audit_datetimes(item)
+            for key, item in value.items()
+        }
+    return value
+
+
+async def _prune_old_order_execution_audit_attempts(
+    now: Optional[datetime] = None,
+) -> int:
+    if db is None:
+        raise RuntimeError("Database unavailable for execution audit retention")
+    _, start_utc, _ = _order_execution_audit_day_window(now)
+    # Daily attempt summaries are disposable; canonical event keys protect broker-action idempotency.
+    result = await db.order_execution_events.delete_many({
+        "event_key": {"$regex": "^attempt:"},
+        "created_at": {"$lt": start_utc},
+    })
+    return int(result.deleted_count)
+
+
+async def _order_execution_audit_retention_loop():
+    while True:
+        now = datetime.now(timezone.utc)
+        failed = False
+        try:
+            deleted = await _prune_old_order_execution_audit_attempts(now)
+            if deleted:
+                logger.info(
+                    "Removed %s prior-day Order Execution audit summaries", deleted
+                )
+        except Exception:
+            failed = True
+            logger.exception("Could not prune prior-day Order Execution audit summaries")
+
+        _, _, next_midnight_utc = _order_execution_audit_day_window(now)
+        seconds_until_midnight = (next_midnight_utc - now).total_seconds() + 1
+        if failed:
+            seconds_until_midnight = min(seconds_until_midnight, 300)
+        await asyncio.sleep(max(seconds_until_midnight, 1))
 
 
 def _order_execution_audit_fields(row: dict, fields: tuple[str, ...]) -> dict:
@@ -12291,6 +12465,7 @@ async def admin_order_execution_audit_today(_admin: bool = Depends(require_admin
                 .limit(500)
             )
             events = await event_cursor.to_list(length=500)
+            events = _normalize_order_execution_audit_datetimes(events)
             protection_cursor = (
                 db.order_execution_protections.find(
                     {
@@ -12303,6 +12478,7 @@ async def admin_order_execution_audit_today(_admin: bool = Depends(require_admin
                 .limit(500)
             )
             protections = await protection_cursor.to_list(length=500)
+            protections = _normalize_order_execution_audit_datetimes(protections)
         except Exception as exc:
             logger.exception("Could not load Admin execution audit records")
             raise HTTPException(503, "Execution audit records are unavailable") from exc
@@ -12667,6 +12843,7 @@ market_intel_stop = None
 adr_task = None
 adr_stop = None
 event_calendar_task = None
+order_execution_audit_cleanup_task = None
 
 async def _boot():
     # Bind HTTP first: assign tracker as soon as Mongo pings, then indexes/Kite
@@ -12874,6 +13051,7 @@ async def _event_calendar_refresh_loop():
 async def _boot_rest():
     global straddle_sampler_task, poll_watchdog_task, journal_eod_task, member_alert_cleanup_task
     global market_intel_task, market_intel_stop, adr_task, adr_stop, event_calendar_task
+    global order_execution_audit_cleanup_task
     global order_execution_runtime, order_execution_runtime_error
     await _ensure_mongo_indexes()
     try:
@@ -12925,6 +13103,9 @@ async def _boot_rest():
     journal_eod_task = asyncio.create_task(_journal_eod_lock_loop())
     member_alert_cleanup_task = asyncio.create_task(_member_alert_cleanup_loop())
     event_calendar_task = asyncio.create_task(_event_calendar_refresh_loop())
+    order_execution_audit_cleanup_task = asyncio.create_task(
+        _order_execution_audit_retention_loop()
+    )
     try:
         import market_intel as _mi
         market_intel_stop = asyncio.Event()
@@ -12976,7 +13157,7 @@ async def _shutdown():
     for task_name in (
         "straddle_sampler_task", "poll_watchdog_task", "journal_eod_task",
         "member_alert_cleanup_task", "market_intel_task", "adr_task",
-        "event_calendar_task",
+        "event_calendar_task", "order_execution_audit_cleanup_task",
     ):
         if task_name == "market_intel_task" and market_intel_stop:
             market_intel_stop.set()

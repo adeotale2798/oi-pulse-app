@@ -77,14 +77,13 @@ describe("AdminOrderExecutionAudit", () => {
     expect(container.textContent).toContain("Daily execution audit");
     expect(container.textContent).toContain("PARTIALLY FILLED");
     expect(container.textContent).toContain("runtime records are read-only here");
-    expect(container.querySelector('[data-testid="execution-audit-table"]').className).toContain("xl:block");
-    const cards = container.querySelector('[data-testid="execution-audit-cards"]');
-    expect(cards.className).toContain("xl:hidden");
-    expect(cards.textContent).toContain("NIFTY24DEC24500CE");
-    expect(cards.textContent).toContain("Tag: SLZKS123");
-    expect(cards.textContent).toContain("Kite statusOPEN");
-    expect(cards.textContent).toContain("Trade fills1 / 4 qty");
-    expect(cards.textContent).toContain("Cancel: CANCELLED");
+    const records = container.querySelector('[data-testid="execution-audit-records"]');
+    expect(records.textContent).toContain("NIFTY24DEC24500CE");
+    expect(records.textContent).toContain("Tag: SLZKS123");
+    expect(records.textContent).toContain("Kite status: OPEN");
+    expect(records.textContent).toContain("Trade fills1 / 4 qty");
+    expect(records.textContent).toContain("Cancel: CANCELLED");
+    expect(records.textContent).toContain("24 Nov, 10:30:00 AM IST");
   });
 
   it("renders failed runtime checks and attempt details on the audit page", async () => {
@@ -103,6 +102,12 @@ describe("AdminOrderExecutionAudit", () => {
           attempt_count: 2,
           checks: [{ name: "underlying_quote", passed: false }],
           created_at: "2026-11-24T05:00:00Z",
+        }, {
+          feature: "auto_rm",
+          event_type: "auto_rm_attempt",
+          status: "PASS",
+          error: "Position reconciliation completed",
+          created_at: "2026-11-24T05:01:00Z",
         }],
         broker_snapshot: {
           orders_available: true,
@@ -123,6 +128,21 @@ describe("AdminOrderExecutionAudit", () => {
     expect(container.textContent).toContain("NetworkException: quote request timed out");
     expect(container.textContent).toContain("underlying quote: FAIL");
     expect(container.textContent).toContain("Checks recorded: 2");
+    const search = container.querySelector('[aria-label="Search audit records"]');
+    expect(search).toBeTruthy();
+
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      ).set;
+      setValue.call(search, "NetworkException");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("Showing 1 of 2");
+    expect(container.textContent).not.toContain("Position reconciliation completed");
   });
 
   it("explains an Admin session lookup outage and offers retry", async () => {
@@ -164,5 +184,62 @@ describe("AdminOrderExecutionAudit", () => {
 
     expect(api.get).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain("No Kill Switch or Auto RM records");
+  });
+
+  it("clears the previous day and reloads at IST midnight", async () => {
+    jest.useFakeTimers("modern");
+    jest.setSystemTime(new Date("2026-11-24T18:29:59.000Z"));
+    let resolveNextDay;
+    api.get
+      .mockResolvedValueOnce({
+        data: {
+          date: "2026-11-24",
+          read_only: true,
+          events: [{
+            feature: "kill_switch",
+            status: "DEGRADED",
+            broker_order_id: "buy-1",
+            tradingsymbol: "NIFTY24DEC24500CE",
+            created_at: "2026-11-24T05:00:00Z",
+          }],
+          broker_snapshot: { orders_available: true, trades_available: true, orders: [], trades: [] },
+        },
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveNextDay = resolve;
+      }));
+
+    try {
+      await act(async () => {
+        root.render(<AdminOrderExecutionAudit />);
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain("NIFTY24DEC24500CE");
+
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+        await Promise.resolve();
+      });
+
+      expect(api.get).toHaveBeenCalledTimes(2);
+      expect(container.textContent).not.toContain("NIFTY24DEC24500CE");
+      expect(container.textContent).toContain("Loading today's audit…");
+
+      await act(async () => {
+        resolveNextDay({
+          data: {
+            date: "2026-11-25",
+            read_only: true,
+            events: [],
+            broker_snapshot: { orders_available: true, trades_available: true, orders: [], trades: [] },
+          },
+        });
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain("2026-11-25");
+      expect(container.textContent).toContain("No Kill Switch or Auto RM records");
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

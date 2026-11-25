@@ -948,10 +948,12 @@ class OrderExecutionRuntime:
                     "square_off_order_id": 1,
                 },
             )
+            # Re-enter the guarded executor to reconcile a late-visible broker order; it will not resubmit while absent.
             if not previous or previous.get("status") not in (
                 "RECEIVED",
                 "DEGRADED",
                 "EXIT_SUBMITTED",
+                "ACTION_UNKNOWN",
             ):
                 return False
             event.update(previous)

@@ -227,6 +227,9 @@ DEFAULT_SETTINGS = {
     "cas_iep_force": False,
     # Gamma-wall / institution / velocity chips under OI Change chart (off by default)
     "show_chart_signals": False,
+    # Shared Admin-controlled distance guides on the OI Change chart.
+    "atm_distance_guides_enabled": True,
+    "atm_distance_guide_interval_pct": 0.5,
     # Keep the near-ATM position ring visible after the configured F&O close.
     # The close itself remains market_close_ist; this only chooses the after-close policy.
     "position_mark_glow_after_close": True,
@@ -263,7 +266,11 @@ _INT_SETTING_KEYS = (
     "cas_iep_interval_seconds", "alert_toast_opacity", "overnight_popup_opacity",
     "market_intel_popup_opacity", "indicative_popup_opacity",
 )
-_FLOAT_SETTING_KEYS = ("threshold_pct", "position_mark_glow_pct")
+_FLOAT_SETTING_KEYS = (
+    "threshold_pct",
+    "position_mark_glow_pct",
+    "atm_distance_guide_interval_pct",
+)
 
 
 def coerce_settings_types(settings: Dict[str, Any]) -> Dict[str, Any]:
@@ -571,7 +578,9 @@ class OITracker:
             "expire_admin_on_market_close", "admin_session_ttl_minutes",
             "alert_enabled_indices", "alert_indices_override_date",
             "show_strike_range", "show_writer_defense",
-            "show_chart_signals", "position_mark_glow_after_close", "position_mark_glow_pct",
+            "show_chart_signals", "atm_distance_guides_enabled",
+            "atm_distance_guide_interval_pct",
+            "position_mark_glow_after_close", "position_mark_glow_pct",
             "alert_toast_opacity",
             "overnight_popup_opacity", "market_intel_popup_opacity", "indicative_popup_opacity",
             "weekday_dashboard_defaults", "lot_sizes", "show_suggestion",

@@ -29,6 +29,11 @@ are blue. Economic events use criticality colors: critical red, high orange,
 medium amber, and low slate.
 The OI Change strike selector reports the actual strike rows in the selected
 window so a narrow snapshot is distinguishable from a wider selection.
+The OI Change chart can show shared Admin-configured dotted distance guides on
+both sides of ATM. The interval defaults to 0.5%; guides extend to the visible
+strike-range edges, including the nearest interval at each edge, and labels
+sit on one shared horizontal line above the plot. Each target snaps to a visible
+strike.
 The Events tile's calendar shortcut restores a user-hidden Events tab before opening it;
 if the page is disabled by account access settings, the shortcut explains why
 it cannot open rather than silently doing nothing.
@@ -56,6 +61,9 @@ postback configuration, safety gates, and operational validation required
 before enabling live orders. Public members and guests access their own
 controls from the account profile menu only when Admin enables the feature;
 guests remain unable to submit live orders.
+Auto RM positions paused after a manual stop cancellation are resumed from a
+dedicated selector window; users can choose individual or all paused positions,
+and must verify each broker-confirmed stop after the request.
 The Admin menu's Daily execution audit is read-only and reconciles the day's
 runtime check summaries and existing app records with the Admin Kite orderbook
 and trade book. The runtime persists day-scoped check and per-position

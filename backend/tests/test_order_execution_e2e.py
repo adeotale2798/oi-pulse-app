@@ -819,6 +819,77 @@ async def test_ambiguous_kill_switch_submission_is_not_retried(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_ambiguous_kill_switch_submission_reconciles_late_order_without_retry(monkeypatch):
+    runtime, db, kite, account_settings = _build_simulator(monkeypatch, "live")
+    account_settings["auto_rm"]["enabled"] = False
+    db.order_execution_accounts.rows[0]["auto_rm"]["enabled"] = False
+    account_settings["kill_switch"]["mode"] = "live"
+    kite.order_rows[0].update({
+        "status": "COMPLETE",
+        "quantity": 25,
+        "filled_quantity": 25,
+        "pending_quantity": 0,
+    })
+    kite.ambiguous_exit_ack = True
+    await runtime._start_monitor(
+        OWNER_ID,
+        "member",
+        {"api_key": "test-key", "access_token": "fake-token", "kite": kite},
+        account_settings,
+        "fake-credential-fingerprint",
+        ["kill_switch"],
+    )
+    ticker = _FakeTicker.instances[-1]
+
+    try:
+        await _wait_until(lambda: (
+            db.order_execution_events.rows
+            and db.order_execution_events.rows[0].get("status") == "ACTION_UNKNOWN"
+        ))
+        exit_attempt = next(
+            order for order in kite.placed
+            if order["transaction_type"] == "SELL" and order["order_type"] == "MARKET"
+        )
+        late_exit = {
+            **deepcopy(exit_attempt),
+            "order_id": "late-visible-exit",
+            "status": "COMPLETE",
+            "quantity": exit_attempt["quantity"],
+            "filled_quantity": exit_attempt["quantity"],
+            "pending_quantity": 0,
+            "average_price": 20,
+        }
+        kite.order_rows.append(late_exit)
+        kite.order_history_rows[late_exit["order_id"]] = [deepcopy(late_exit)]
+        kite.trade_rows.append({
+            "order_id": late_exit["order_id"],
+            "exchange_timestamp": "2026-11-24 10:01:00",
+            "exchange": late_exit["exchange"],
+            "tradingsymbol": late_exit["tradingsymbol"],
+            "product": late_exit["product"],
+            "transaction_type": "SELL",
+            "quantity": late_exit["quantity"],
+        })
+        kite.position_rows[0]["quantity"] = 0
+
+        ticker.emit_order_update(kite.order_rows[0])
+        await _wait_until(lambda: (
+            db.order_execution_events.rows[0].get("status") == "SQUARED_OFF"
+        ))
+
+        exit_attempts = [
+            order for order in kite.placed
+            if order["transaction_type"] == "SELL" and order["order_type"] == "MARKET"
+        ]
+        assert len(exit_attempts) == 1
+        assert db.order_execution_events.rows[0]["square_off_order_id"] == "late-visible-exit"
+        assert db.order_execution_events.rows[0]["square_off_execution_quantity"] == 25
+    finally:
+        await runtime._stop_monitor(OWNER_ID)
+    assert ticker.closed is True
+
+
+@pytest.mark.asyncio
 async def test_ambiguous_kill_switch_ack_reconciles_accepted_order_without_retry(monkeypatch):
     runtime, db, kite, account_settings = _build_simulator(monkeypatch, "live")
     kite.ambiguous_exit_ack = True

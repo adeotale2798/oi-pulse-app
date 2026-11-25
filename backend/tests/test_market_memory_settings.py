@@ -49,6 +49,41 @@ def test_market_memory_setting_defaults_on_in_config(monkeypatch):
     assert config["show_market_memory"] is True
 
 
+def test_atm_distance_guides_default_on_with_half_percent_interval(monkeypatch):
+    monkeypatch.setattr(server, "_live_settings", lambda: {})
+    monkeypatch.setattr(server, "tracker", None)
+
+    config = asyncio.run(server.get_config(make_request()))
+
+    assert config["atm_distance_guides_enabled"] is True
+    assert config["atm_distance_guide_interval_pct"] == 0.5
+
+
+def test_atm_distance_guides_settings_validate_and_persist(monkeypatch):
+    tracker = SettingsTracker()
+    monkeypatch.setattr(server, "tracker", tracker)
+
+    asyncio.run(server.update_settings(
+        server.SettingsIn(
+            atm_distance_guides_enabled=False,
+            atm_distance_guide_interval_pct=1.25,
+        ),
+        _admin=True,
+    ))
+
+    assert tracker.saved == {
+        "atm_distance_guides_enabled": False,
+        "atm_distance_guide_interval_pct": 1.25,
+    }
+
+    with pytest.raises(server.HTTPException) as error:
+        asyncio.run(server.update_settings(
+            server.SettingsIn(atm_distance_guide_interval_pct=0.3),
+            _admin=True,
+        ))
+    assert error.value.status_code == 400
+
+
 def test_market_memory_setting_can_be_disabled_through_admin_settings(monkeypatch):
     tracker = SettingsTracker()
     monkeypatch.setattr(server, "tracker", tracker)
@@ -77,6 +112,31 @@ def test_market_memory_setting_is_persisted_by_tracker():
     assert collection.update == (
         {"_id": "alerts"},
         {"$set": {"show_market_memory": False}},
+        True,
+    )
+
+
+def test_atm_distance_guides_are_persisted_by_tracker():
+    class SettingsCollection:
+        def __init__(self):
+            self.update = None
+
+        async def update_one(self, query, update, upsert):
+            self.update = (query, update, upsert)
+
+    collection = SettingsCollection()
+    tracker = make_tracker({}, collection)
+    patch = {
+        "atm_distance_guides_enabled": False,
+        "atm_distance_guide_interval_pct": 1.25,
+    }
+
+    asyncio.run(tracker.save_settings(patch))
+
+    assert tracker.settings == patch
+    assert collection.update == (
+        {"_id": "alerts"},
+        {"$set": patch},
         True,
     )
 

@@ -162,7 +162,7 @@ examples, never a member's private alert history.
 | GET | `/admin/members/{id}/audit` | Admin-only redacted audit history for a member |
 | GET/PATCH | `/admin/members*` | Admin-only subscriber management; `GET /admin/members?member_id=...` loads one targeted member; overrides/suspensions do not delete member-owned data |
 | GET | `/legal/terms` | Public current Terms content and revision |
-| GET | `/legal/terms/status` | Authenticated account's accepted revision and whether a one-time update notice is due |
+| GET | `/legal/terms/status` | Authenticated account's current Terms content/revision, acceptance state, and whether a one-time update notice is due |
 | POST | `/legal/terms/accept` | Authenticated account accepts only the current revision |
 | POST | `/legal/terms/migrate` | Authenticated migration of the two historical browser/signup acceptance revisions |
 | POST | `/legal/terms/notified` | Records that the authenticated account was shown the current update notice |
@@ -191,6 +191,10 @@ acceptance is attached to the durable member identity or the guest session
 identity. A previously accepted revision is never silently upgraded. When a
 new version is published, a returning user gets one in-app notice with a link
 to review it; the update notice itself does not block the desk.
+After sign-in, the desk verifies this status in its branded loading screen; it
+does not show a Terms-specific checking screen. The current content and
+acceptance state are read together, and the desk remains blocked if verification
+fails or first-time acceptance is still required.
 
 Signed-in members and guests can submit private feedback from the account
 profile menu or `/account/feedback`. The form offers an accessible optional
@@ -254,7 +258,7 @@ turns it back on.
 | GET | `/status` | Provider-neutral feed mode (`live`/`offline`) and health for desk users; Admin retains broker diagnostics, market hours, and `app_version` |
 | GET | `/admin/indices` `/search` `/inspect` | Admin: registry + Kite discovery |
 | POST | `/admin/indices/sync` `{name}/enable` `{name}/disable` | Admin: dump refresh + toggle (keeps history) |
-| GET | `/settings` / POST `/settings` | Admin desk settings (enabled indices, weekday dashboard defaults, lot sizes, suggestion visibility, alert windows, market close, trade-cycle persistence, etc.) |
+| GET | `/settings` / POST `/settings` | Admin desk settings (enabled indices, weekday dashboard defaults, lot sizes, suggestion visibility, alert windows, market close, trade-cycle persistence, OI Change ATM distance-guide visibility/interval, etc.) |
 | GET | `/public/login-preview/oi` | Public login preview: current NIFTY OI at a limited set of nearby strikes; no history. Returns `available: false` with an empty strike list when no snapshot exists; storage failures remain 503. |
 | GET | `/oi/{index}` | Latest snapshot (desk user; page visibility and plan entitlement enforced) |
 | GET | `/oi/{index}/change` | Current vs N-minutes-ago + multi-window deltas (desk user; page visibility and plan entitlement enforced) |

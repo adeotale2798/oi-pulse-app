@@ -240,6 +240,11 @@ describe("OrderExecutionControls", () => {
 
     const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog.textContent).toContain("ATM exclusion (%)");
+    const sectionNavigation = dialog.querySelector('[aria-label="Kill Switch settings sections"]');
+    expect(sectionNavigation.querySelector('a[href="#order-execution-mode"]')).not.toBeNull();
+    expect(sectionNavigation.querySelector('a[href="#order-execution-core"]')).not.toBeNull();
+    expect(sectionNavigation.querySelector('a[href="#order-execution-optional"]')).not.toBeNull();
+    expect(dialog.querySelector("#order-execution-core").textContent).toContain("Core settings");
     expect(dialog.textContent).not.toContain("Loading account settings");
     expect(api.get).not.toHaveBeenCalledWith("/order-execution/kill-switch");
 
@@ -360,7 +365,7 @@ describe("OrderExecutionControls", () => {
     expect(document.body.textContent).toContain("combined short position is 390");
     expect(document.body.textContent).toContain("₹39.30");
     expect(document.body.textContent).toContain("₹39.35");
-    expect(document.body.textContent).toContain("PAUSED_BY_USER");
+    expect(document.body.textContent).toContain("Paused by you");
     expect(document.body.textContent).toContain("does not automatically exit positions at day end");
   });
 
@@ -527,6 +532,11 @@ describe("OrderExecutionControls", () => {
     expect(positionCalls).toBe(2);
     expect(document.body.textContent).toContain("Stop-loss multiplier");
     expect(document.body.textContent).not.toContain("Loading account settings");
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog.querySelector('[aria-label="Auto RM settings sections"]')).not.toBeNull();
+    expect(dialog.querySelector("#order-execution-core").textContent).toContain("Protection trigger");
+    expect(dialog.querySelector("#order-execution-optional summary").textContent)
+      .toContain("Optional rules");
 
     await act(async () => {
       resolveRefresh({ data: { positions: [], pending_sell_orders: [] } });
@@ -649,14 +659,18 @@ describe("OrderExecutionControls", () => {
       } });
       return Promise.resolve({ data: {} });
     });
-    api.post.mockResolvedValue({ data: { status: "REARM_REQUESTED" } });
     window.confirm = jest.fn(() => true);
     global.WebSocket = class {
       close() {}
     };
     api.post.mockImplementation((path) => path === "/order-execution/stream-token"
       ? Promise.resolve({ data: { token: "fake-stream-token" } })
-      : Promise.resolve({ data: { status: "REARM_REQUESTED" } }));
+      : Promise.resolve({ data: { results: [{
+        tradingsymbol: "NIFTY-SAMPLE-24000-PE",
+        product: "NRML",
+        outcome: "REQUESTED",
+        status: "REARM_REQUESTED",
+      }] } }));
 
     await act(async () => {
       root.render(<OrderExecutionControls />);
@@ -669,19 +683,28 @@ describe("OrderExecutionControls", () => {
 
     expect(document.body.textContent).toContain("pending 260");
     expect(document.body.textContent).toContain("stop ₹39.30 / limit ₹39.35");
+    expect(document.body.querySelector('[data-testid="auto-rm-open-resume-manager"]')).not.toBeNull();
     await act(async () => {
       container.querySelector('[data-testid="order-execution-info-auto_rm"]').click();
     });
     expect(document.body.textContent).toContain("Whitelist this backend IP");
 
     await act(async () => {
-      document.body.querySelector('[data-testid="order-execution-resume-NIFTY-SAMPLE-24000-PE"]').click();
+      document.body.querySelector('[data-testid="auto-rm-open-resume-manager"]').click();
+    });
+    expect(document.body.textContent).toContain("Resume paused protection");
+    expect(document.body.textContent).toContain("never closes positions");
+    await act(async () => {
+      document.body.querySelector('[aria-label="Select NIFTY-SAMPLE-24000-PE NRML"]').click();
+      document.body.querySelector('[data-testid="auto-rm-resume-selected"]').click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("may place a protective broker stop"));
-    expect(api.post).toHaveBeenCalledWith("/order-execution/auto-rm/resume", {
-      tradingsymbol: "NIFTY-SAMPLE-24000-PE",
-      product: "NRML",
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("protective BUY stop orders"));
+    expect(api.post).toHaveBeenCalledWith("/order-execution/auto-rm/resume-batch", {
+      positions: [{
+        tradingsymbol: "NIFTY-SAMPLE-24000-PE",
+        product: "NRML",
+      }],
       confirm_resume: true,
     });
   });

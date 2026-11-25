@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, AlertTriangle, Loader2, Shield, ShieldAlert, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { api, API } from "@/lib/api";
+import AutoRmResumeDialog from "@/components/AutoRmResumeDialog";
 
 function normalizeRuntimeError(value) {
   if (!value) return "";
@@ -35,7 +36,7 @@ const FEATURES = {
 };
 const FEATURE_GUIDANCE = {
   kill_switch: "Watches only this account's eligible near-ATM option BUY orders. Live actions can cancel qualifying pending quantity and exit only broker-confirmed new long exposure.",
-  auto_rm: "Protects only broker-confirmed short options with BUY stops. Unfilled SELL quantity is not protected; manually cancelled stops pause until resumed, and positions are not auto-exited at day end.",
+  auto_rm: "Protects only broker-confirmed short options with BUY stops. Unfilled SELL quantity is not protected; manage manually paused stops from the separate resume window. Positions are not auto-exited at day end.",
 };
 
 const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100";
@@ -114,6 +115,12 @@ function eventTime(value) {
   if (!value) return "Time unavailable";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "Time unavailable" : date.toLocaleString("en-IN");
+}
+
+function positionStatusLabel(status) {
+  if (status === "PAUSED_BY_USER") return "Paused by you";
+  if (status === "REARM_REQUESTED") return "Resume requested";
+  return status;
 }
 
 function getFeatureNextAction(feature, item, settings, isDirty) {
@@ -634,7 +641,9 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
         <DialogContent className="w-[calc(100vw-1rem)] max-w-2xl max-h-[min(90dvh,calc(100dvh-1rem))] overflow-x-hidden overflow-y-auto overscroll-contain bg-white p-4 text-slate-900 sm:p-6">
           <DialogHeader>
             <DialogTitle>{title} settings</DialogTitle>
-            <DialogDescription>These settings apply only to your connected broker account. Turn protection on or off from the switch beside {title}.</DialogDescription>
+            <DialogDescription>
+              These settings apply only to your connected broker account. Start with Monitor only, adjust the core settings, then save. Only Live mode can send broker orders, and it is available only when Admin safety checks are ready.
+            </DialogDescription>
           </DialogHeader>
 
           {loadingDialog && !draft ? (
@@ -663,6 +672,25 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                       <StatusBadge status={getReconciliationStatus(featureStatus)} />
                     </div>
                   </div>
+                  <nav
+                    aria-label={`${title} settings sections`}
+                    className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1"
+                  >
+                    {[
+                      ["order-execution-mode", "Mode"],
+                      ["order-execution-core", "Core settings"],
+                      ["order-execution-optional", "Optional rules"],
+                      ["order-execution-activity", "Activity"],
+                    ].map(([id, label]) => (
+                      <a
+                        key={id}
+                        href={`#${id}`}
+                        className="shrink-0 rounded-full border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:border-emerald-500 hover:text-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+                      >
+                        {label}
+                      </a>
+                    ))}
+                  </nav>
                 </div>
                 <div className="text-right text-xs text-slate-500">
                   <div>Last event: {eventTime(summary.last_event_at)}</div>
@@ -684,9 +712,9 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                 </div>
               )}
 
-              <div>
+              <div id="order-execution-mode" className="scroll-mt-4">
                 <div className="mb-1 flex items-center gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Action mode</span>
+                  <span className="text-sm font-semibold text-slate-800">1. Choose how it acts</span>
                   <InfoTip
                     title={`${title}: Monitor only vs Live`}
                     testId={`order-execution-mode-info-${activeFeature}`}
@@ -705,6 +733,9 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                   <option value="monitor">Monitor only (no broker orders)</option>
                   <option value="live" disabled={!featureStatus?.live_execution_available}>Live orders</option>
                 </select>
+                <p className="mt-1 text-xs text-slate-500">
+                  Monitor only records qualifying activity without placing orders. Live can send broker orders when all safety checks are ready.
+                </p>
               </div>
               {!featureStatus?.live_execution_available && (
                 <p className="text-xs text-amber-700">Live orders are not available until the Admin and server safety gates are armed. Guest live orders are not supported. Monitor mode never submits broker orders.</p>
@@ -750,6 +781,11 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
 
               {activeFeature === "kill_switch" ? (
                 <div className="space-y-4">
+                  <section id="order-execution-core" className="scroll-mt-4 space-y-4 rounded-xl border border-slate-200 p-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-800">2. Core settings</h3>
+                      <p className="mt-1 text-xs text-slate-500">Choose which indices to watch and how close to spot a BUY order must be to qualify.</p>
+                    </div>
                   <Field label="ATM exclusion (%)">
                     <input className={inputClass} type="number" min="0" max={featureStatus?.constraints?.maximum_atm_exclusion_percentage ?? 10} step="0.1" value={draft.atm_exclusion_percentage} onChange={(event) => update("atm_exclusion_percentage", event.target.value)} />
                   </Field>
@@ -768,9 +804,11 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                       update("additional_indices", (featureStatus?.constraints?.additional_indices || []).filter((index) => values.includes(index)));
                     }}
                   />
-                  <details className="rounded-lg border border-slate-200 px-3">
-                    <summary className="cursor-pointer py-3 text-sm font-medium text-slate-700">More settings</summary>
+                  </section>
+                  <details id="order-execution-optional" className="scroll-mt-4 rounded-lg border border-slate-200 px-3">
+                    <summary className="cursor-pointer py-3 text-sm font-medium text-slate-700">Optional rules · order types, exclusions, and time window</summary>
                     <div className="space-y-4 pb-3">
+                      <p className="text-xs text-slate-500">Most accounts can leave these defaults unchanged. Use these only to narrow which qualifying orders are monitored.</p>
                       <ChoiceList label="Order types" options={featureStatus?.constraints?.order_types || ["MARKET", "LIMIT", "SL", "SL-M"]} values={draft.order_types} onChange={(values) => update("order_types", values)} />
                       <ToggleRow label="Cancel remaining qualifying BUY quantity" checked={draft.cancel_pending_buy_orders} onChange={(value) => update("cancel_pending_buy_orders", value)} />
                       <ToggleRow label="Exit confirmed filled opening quantity" checked={draft.square_off_partially_filled_buys} onChange={(value) => update("square_off_partially_filled_buys", value)} />
@@ -823,14 +861,20 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="Stop-loss multiplier">
-                      <input className={inputClass} type="number" min={featureStatus?.constraints?.minimum_multiplier ?? 1} max={featureStatus?.constraints?.maximum_multiplier ?? 20} step="0.1" value={draft.multiplier} onChange={(event) => update("multiplier", event.target.value)} />
-                    </Field>
-                    <Field label="Additional premium (₹)">
-                      <input className={inputClass} type="number" min="0" max={featureStatus?.constraints?.maximum_additional_premium ?? 100000} step="0.05" value={draft.additional_premium} onChange={(event) => update("additional_premium", event.target.value)} />
-                    </Field>
-                  </div>
+                  <section id="order-execution-core" className="scroll-mt-4 space-y-4 rounded-xl border border-slate-200 p-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-800">2. Core settings</h3>
+                      <p className="mt-1 text-xs text-slate-500">Protection trigger = average sell price × multiplier + extra premium. A trigger does not guarantee a fill.</p>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="Stop-loss multiplier">
+                        <input className={inputClass} type="number" min={featureStatus?.constraints?.minimum_multiplier ?? 1} max={featureStatus?.constraints?.maximum_multiplier ?? 20} step="0.1" value={draft.multiplier} onChange={(event) => update("multiplier", event.target.value)} />
+                      </Field>
+                      <Field label="Additional premium (₹)">
+                        <input className={inputClass} type="number" min="0" max={featureStatus?.constraints?.maximum_additional_premium ?? 100000} step="0.05" value={draft.additional_premium} onChange={(event) => update("additional_premium", event.target.value)} />
+                      </Field>
+                    </div>
+                  </section>
                   <p className="text-xs text-slate-600">Checks each matching short option separately across strikes and expiries. Unmatched symbols are marked for review and never acted on.</p>
                   <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-4">
                     <div><strong>{positions.length}</strong><br />Positions checked</div>
@@ -838,6 +882,13 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                     <div><strong>{summary.pending_stop_orders ?? 0}</strong><br />Pending stops</div>
                     <div><strong>{summary.rejected_stop_orders ?? 0}</strong><br />Failed stops</div>
                   </div>
+                  <AutoRmResumeDialog
+                    positions={positions}
+                    autoRmEnabled={featureStatus?.settings?.enabled === true}
+                    mode={featureStatus?.settings?.mode || "monitor"}
+                    disabled={saving}
+                    onResumeRequested={reloadFeature}
+                  />
                   <details
                     className="rounded-lg border border-slate-200 px-3 py-2"
                     open={previewOpen}
@@ -854,7 +905,7 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                           : "This fictional NFO-OPT PE does not match your current exchange, segment, or option-type filters."}
                       </p>
                       <p>While the second SELL is partially filled, only the broker-confirmed net short quantity receives protection. After the remaining quantity fills, the old stop is canceled and verified before a replacement is calculated from Kite's new average and net quantity.</p>
-                      <p>If a user manually cancels the stop, that symbol pauses as PAUSED_BY_USER and Auto RM will not recreate it until protection is explicitly resumed or the position becomes flat. Auto RM does not automatically exit positions at day end.</p>
+                      <p>If a stop is cancelled manually, the position appears as Paused by you. Use the Resume protection window to request a new stop, then verify the broker confirms it is active. Auto RM does not automatically exit positions at day end.</p>
                     </div>
                   </details>
                   {positions.length > 0 && (
@@ -876,39 +927,12 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                             {position.error && <div className="mt-1 text-amber-700">{position.error}</div>}
                           </div>
                           <span className="flex items-start gap-2">
-                            <span className={position.status === "DEGRADED" ? "text-rose-700" : position.status === "PAUSED_BY_USER" ? "text-amber-700" : "text-slate-500"}>
-                              {position.status}
+                            <span
+                              className={position.status === "DEGRADED" ? "text-rose-700" : position.status === "PAUSED_BY_USER" ? "text-amber-700" : "text-slate-500"}
+                              title={position.status === "PAUSED_BY_USER" ? "The protective stop was cancelled manually. Resume it explicitly." : undefined}
+                            >
+                              {positionStatusLabel(position.status)}
                             </span>
-                            {position.status === "PAUSED_BY_USER" && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                data-testid={`order-execution-resume-${position.tradingsymbol}`}
-                                disabled={saving}
-                                onClick={async () => {
-                                  if (!window.confirm(`Resume Auto RM for ${position.tradingsymbol} ${position.product}? This may place a protective broker stop.`)) return;
-                                  setSaving(true);
-                                  try {
-                                    await api.post("/order-execution/auto-rm/resume", {
-                                      tradingsymbol: position.tradingsymbol,
-                                      product: position.product,
-                                      confirm_resume: true,
-                                    });
-                                    toast.success(`Protection resume requested for ${position.tradingsymbol}`);
-                                    await reloadFeature();
-                                  } catch (requestError) {
-                                    const message = requestError?.response?.data?.detail || "Could not resume protection";
-                                    setError(message);
-                                    toast.error(message);
-                                  } finally {
-                                    setSaving(false);
-                                  }
-                                }}
-                              >
-                                Resume protection
-                              </Button>
-                            )}
                           </span>
                         </li>
                       ))}
@@ -932,9 +956,10 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                       </ul>
                     )}
                   </section>
-                  <details className="rounded-lg border border-slate-200 px-3">
-                    <summary className="cursor-pointer py-3 text-sm font-medium text-slate-700">More settings</summary>
+                  <details id="order-execution-optional" className="scroll-mt-4 rounded-lg border border-slate-200 px-3">
+                    <summary className="cursor-pointer py-3 text-sm font-medium text-slate-700">Optional rules · contract filters and stop handling</summary>
                     <div className="space-y-4 pb-3">
+                      <p className="text-xs text-slate-500">Most accounts can leave these defaults unchanged. Adjust them only to narrow eligible contracts or change broker-failure handling.</p>
                       <ChoiceList label="Option segments" options={featureStatus?.constraints?.eligible_segments || ["NFO-OPT", "BFO-OPT"]} values={draft.segments} onChange={(values) => update("segments", values)} />
                       <ChoiceList label="Option exchanges" options={featureStatus?.constraints?.eligible_exchanges || ["NFO", "BFO"]} values={draft.eligible_exchanges || []} onChange={(values) => update("eligible_exchanges", values)} />
                       <ChoiceList label="Option types" options={["CE", "PE"]} values={draft.option_types} onChange={(values) => update("option_types", values)} />
@@ -963,11 +988,10 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
                       </div>
                     </div>
                   </details>
-                  <p className="text-xs text-slate-500">Stop trigger = average sell price × multiplier + extra premium. A stop order can trigger without filling.</p>
                 </div>
               )}
 
-              <details className="border-t border-slate-200 pt-3">
+              <details id="order-execution-activity" className="scroll-mt-4 border-t border-slate-200 pt-3">
                 <summary className="cursor-pointer text-sm font-semibold text-slate-800">Recent activity</summary>
                 {events.length === 0 ? (
                   <p className="py-2 text-xs text-slate-500">No activity recorded.</p>

@@ -1280,6 +1280,8 @@ export default function Dashboard({ demoMode = false }) {
   const [showChartSignals, setShowChartSignals] = useState(false);
   const [keepPositionMarkGlowAfterClose, setKeepPositionMarkGlowAfterClose] = useState(true);
   const [positionMarkGlowPct, setPositionMarkGlowPct] = useState(1);
+  const [atmDistanceGuidesEnabled, setAtmDistanceGuidesEnabled] = useState(true);
+  const [atmDistanceGuideIntervalPct, setAtmDistanceGuideIntervalPct] = useState(0.5);
   const [deskAiShow, setDeskAiShow] = useState(false);
   const [deskAiPositions, setDeskAiPositions] = useState(false);
   const [deskAiRadar, setDeskAiRadar] = useState(false);
@@ -1837,6 +1839,10 @@ export default function Dashboard({ demoMode = false }) {
     if (typeof d.show_chart_signals === "boolean") setShowChartSignals(d.show_chart_signals);
     if (typeof d.position_mark_glow_after_close === "boolean") setKeepPositionMarkGlowAfterClose(d.position_mark_glow_after_close);
     if (Number.isFinite(Number(d.position_mark_glow_pct))) setPositionMarkGlowPct(Number(d.position_mark_glow_pct));
+    if (typeof d.atm_distance_guides_enabled === "boolean") setAtmDistanceGuidesEnabled(d.atm_distance_guides_enabled);
+    if (Number.isFinite(Number(d.atm_distance_guide_interval_pct))) {
+      setAtmDistanceGuideIntervalPct(Number(d.atm_distance_guide_interval_pct));
+    }
     const toastOpacity = Number(d.alert_toast_opacity);
     if (Number.isFinite(toastOpacity)) {
       document.documentElement.style.setProperty("--oi-alert-toast-opacity", String(Math.max(60, Math.min(100, toastOpacity)) / 100));
@@ -3337,51 +3343,40 @@ export default function Dashboard({ demoMode = false }) {
                         />
                       </div>
                     )}
-                    {current?.atm != null && (
-                      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-mono-data text-slate-700" data-testid="oi-change-atm-strip">
-                        <span>ATM <b className="text-slate-950">{Number(current.atm).toLocaleString("en-IN")}</b></span>
-                        {current?.pcr != null && (
-                          <span>PCR <b className={Number(current.pcr) >= 1 ? "text-emerald-800" : "text-rose-800"}>{Number(current.pcr).toFixed(2)}</b></span>
-                        )}
-                        {typeof strikesAround === "number" && (
-                          <span className="text-slate-600">
-                            ±{strikesAround} · {filteredCurrent?.strikes?.length || 0} strikes shown
-                          </span>
-                        )}
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <button
-                              type="button"
-                              className="ml-auto inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800"
-                              data-testid="change-alert-threshold-wrapper"
-                              title="Toast when CE or PE OI change hits this percent"
-                            >
-                              <Bell className="w-3 h-3" />
-                              ≥{changeAlertPct}%
-                            </button>
-                          </PopoverTrigger>
-                          <PopoverContent align="end" className="w-48 p-3 space-y-1.5" data-testid="change-alert-threshold-menu">
-                            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">OI change toast</div>
-                            <label className="flex items-center gap-1.5 text-[12px] text-slate-700">
-                              <span>Alert on ≥</span>
-                              <input
-                                data-testid="change-alert-threshold"
-                                type="number"
-                                step="0.5"
-                                min="0.1"
-                                value={changeAlertPct}
-                                onChange={(e) => {
-                                  const v = parseFloat(e.target.value);
-                                  if (Number.isFinite(v) && v > 0) setChangeAlertPct(v);
-                                }}
-                                className="w-14 px-1 py-0.5 rounded border border-slate-200 bg-white font-mono-data text-right"
-                              />
-                              <span>%</span>
-                            </label>
-                          </PopoverContent>
-                        </Popover>
-                      </div>
-                    )}
+                    <div className="mb-2 flex items-center justify-end">
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800"
+                            data-testid="change-alert-threshold-wrapper"
+                            title="Toast when CE or PE OI change hits this percent"
+                          >
+                            <Bell className="w-3 h-3" />
+                            ≥{changeAlertPct}%
+                          </button>
+                        </PopoverTrigger>
+                        <PopoverContent align="end" className="w-48 p-3 space-y-1.5" data-testid="change-alert-threshold-menu">
+                          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">OI change toast</div>
+                          <label className="flex items-center gap-1.5 text-[12px] text-slate-700">
+                            <span>Alert on ≥</span>
+                            <input
+                              data-testid="change-alert-threshold"
+                              type="number"
+                              step="0.5"
+                              min="0.1"
+                              value={changeAlertPct}
+                              onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (Number.isFinite(v) && v > 0) setChangeAlertPct(v);
+                              }}
+                              className="w-14 px-1 py-0.5 rounded border border-slate-200 bg-white font-mono-data text-right"
+                            />
+                            <span>%</span>
+                          </label>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
                     <div
                       className={`transition-opacity duration-300 ${oiLoading && current?.index && current.index !== activeIndex ? "opacity-40" : "opacity-100"}`}
                     >
@@ -3400,6 +3395,8 @@ export default function Dashboard({ demoMode = false }) {
                       signalsMap={effectiveChartSignals ? perStrikeSignals : null}
                       keepPositionMarkGlowAfterClose={keepPositionMarkGlowAfterClose}
                       positionMarkGlowPct={positionMarkGlowPct}
+                      atmDistanceGuidesEnabled={atmDistanceGuidesEnabled}
+                      atmDistanceGuideIntervalPct={atmDistanceGuideIntervalPct}
                       loading={oiLoading}
                       updating={oiLoading && !!current?.strikes?.length}
                     />

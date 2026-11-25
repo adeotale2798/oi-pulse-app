@@ -352,7 +352,26 @@ export default function OrderExecutionAdminSettings({ onDirtyChange }) {
         </section>
       )}
 
-      <section className={cardClass}>
+      <nav
+        aria-label="Order Execution policy sections"
+        className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2"
+      >
+        {[
+          ["order-execution-access", "Access"],
+          ["order-execution-defaults", "Defaults"],
+          ["order-execution-live-readiness", "Live readiness"],
+        ].map(([id, label]) => (
+          <a
+            key={id}
+            href={`#${id}`}
+            className="rounded-full border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:border-emerald-500 hover:text-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
+
+      <section id="order-execution-access" className={`${cardClass} scroll-mt-4`}>
         <h3 className="font-bold text-slate-900">1. Who can access it?</h3>
         <p className="mt-1 text-xs text-slate-500">Availability only shows the controls. It never turns protection on for an account. Recommended: Admin Monitor pilot → one Public feature at a time → account opt-in; Live remains a separate final stage.</p>
         <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3">
@@ -365,7 +384,7 @@ export default function OrderExecutionAdminSettings({ onDirtyChange }) {
         </div>
         <details className="mt-3 rounded-xl border border-slate-200 px-3 py-2">
           <summary className="cursor-pointer py-2 text-sm font-semibold text-slate-800">
-            Customize Admin and individual Public access
+          Choose which audiences can see each feature
           </summary>
           <div className="pb-2">
             {["kill_switch", "auto_rm"].map((feature) => (
@@ -388,7 +407,7 @@ export default function OrderExecutionAdminSettings({ onDirtyChange }) {
         </details>
       </section>
 
-      <section className={cardClass}>
+      <section id="order-execution-defaults" className={`${cardClass} scroll-mt-4`}>
         <h3 className="font-bold text-slate-900">2. What defaults and limits apply?</h3>
         <p className="mt-1 text-xs text-slate-500">These values seed new account settings and set the limits users cannot exceed. Existing saved preferences are not overwritten.</p>
         <h4 className="mt-5 text-sm font-semibold text-slate-800">Kill Switch</h4>
@@ -407,8 +426,9 @@ export default function OrderExecutionAdminSettings({ onDirtyChange }) {
         </div>
 
         <details className="mt-5 rounded-xl border border-slate-200 px-3 py-2" data-testid="advanced-order-execution-policy">
-          <summary className="cursor-pointer py-2 text-sm font-semibold text-slate-800">Advanced policy</summary>
+          <summary className="cursor-pointer py-2 text-sm font-semibold text-slate-800">Optional coverage and broker behavior</summary>
           <div className="space-y-5 pb-3">
+            <p className="text-xs text-slate-500">Most deployments can keep these defaults. Change them only when you need custom coverage or failure handling.</p>
             <div>
               <h5 className="mb-3 text-sm font-semibold text-slate-700">Kill Switch coverage and actions</h5>
               <CheckList
@@ -463,7 +483,7 @@ export default function OrderExecutionAdminSettings({ onDirtyChange }) {
         <p className="mt-3 text-xs text-slate-500">New account protection is never enabled by an Admin default. Users must explicitly activate their own account.</p>
       </section>
 
-      <section className={cardClass}>
+      <section id="order-execution-live-readiness" className={`${cardClass} scroll-mt-4`}>
         <h3 className="font-bold text-slate-900">3. Is Live operationally ready?</h3>
         <p className="mt-1 text-xs leading-5 text-slate-500">Live orders stay unavailable until every gate is satisfied. Guest live orders remain blocked; Kite whitelist status cannot be verified through its API.</p>
         <ToggleRow

@@ -39,16 +39,15 @@ describe("post-login entry terms gate", () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     window.localStorage.clear();
-    api.get.mockImplementation((path) => Promise.resolve({
-      data: path === "/legal/terms"
-        ? { revision: ENTRY_TERMS_REVISION, content: null }
-        : {
-            revision: ENTRY_TERMS_REVISION,
-            accepted: false,
-            has_previous_acceptance: false,
-            notice_due: false,
-          },
-    }));
+    api.get.mockResolvedValue({
+      data: {
+        revision: ENTRY_TERMS_REVISION,
+        content: null,
+        accepted: false,
+        has_previous_acceptance: false,
+        notice_due: false,
+      },
+    });
     api.post.mockResolvedValue({ data: { ok: true } });
     toast.mockClear();
     container = document.createElement("div");
@@ -63,7 +62,51 @@ describe("post-login entry terms gate", () => {
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
 
+  it("uses the branded loading state while one request verifies Terms", async () => {
+    let resolveStatus;
+    api.get.mockReturnValue(new Promise((resolve) => {
+      resolveStatus = resolve;
+    }));
+
+    await act(async () => {
+      root.render(<EntryTermsGate><div data-testid="desk">Desk</div></EntryTermsGate>);
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("StrikLenz is brewing data…");
+    expect(container.textContent).not.toContain("Checking current Terms");
+    expect(container.textContent).not.toContain("Updated Terms");
+    expect(container.querySelector("[data-testid='desk']")).toBeNull();
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(api.get).toHaveBeenCalledWith("/legal/terms/status");
+
+    await act(async () => {
+      resolveStatus({
+        data: {
+          revision: ENTRY_TERMS_REVISION,
+          content: null,
+          accepted: true,
+          has_previous_acceptance: true,
+          notice_due: false,
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector("[data-testid='desk']")).not.toBeNull();
+  });
+
   it("blocks the desk until the checkbox and accept action are used", async () => {
+    api.get.mockResolvedValue({
+      data: {
+        revision: ENTRY_TERMS_REVISION,
+        content: "Current published terms",
+        accepted: false,
+        has_previous_acceptance: false,
+        notice_due: false,
+      },
+    });
+
     await act(async () => {
       root.render(<EntryTermsGate><div data-testid="desk">Desk</div></EntryTermsGate>);
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -73,6 +116,7 @@ describe("post-login entry terms gate", () => {
     expect(container.querySelector("h2").textContent).toBe("Welcome to StrikLenz");
     expect(container.querySelector(".slz-entry-terms-icon").getAttribute("aria-hidden")).toBe("true");
     expect(container.textContent).toContain("Before you continue");
+    expect(container.textContent).toContain("Current published terms");
     expect(container.querySelector("[data-testid='desk']")).toBeNull();
 
     const checkbox = container.querySelector("input[type='checkbox']");
@@ -95,16 +139,15 @@ describe("post-login entry terms gate", () => {
   });
 
   it("does not render a repeat gate for the accepted revision", async () => {
-    api.get.mockImplementation((path) => Promise.resolve({
-      data: path === "/legal/terms"
-        ? { revision: ENTRY_TERMS_REVISION, content: null }
-        : {
-            revision: ENTRY_TERMS_REVISION,
-            accepted: true,
-            has_previous_acceptance: true,
-            notice_due: false,
-          },
-    }));
+    api.get.mockResolvedValue({
+      data: {
+        revision: ENTRY_TERMS_REVISION,
+        content: null,
+        accepted: true,
+        has_previous_acceptance: true,
+        notice_due: false,
+      },
+    });
 
     await act(async () => {
       root.render(<EntryTermsGate><div data-testid="desk">Desk</div></EntryTermsGate>);
@@ -116,16 +159,15 @@ describe("post-login entry terms gate", () => {
   });
 
   it("shows a one-time notice without blocking a returning user after a Terms update", async () => {
-    api.get.mockImplementation((path) => Promise.resolve({
-      data: path === "/legal/terms"
-        ? { revision: "2026-12-01-1", content: "Updated Terms" }
-        : {
-            revision: "2026-12-01-1",
-            accepted: false,
-            has_previous_acceptance: true,
-            notice_due: true,
-          },
-    }));
+    api.get.mockResolvedValue({
+      data: {
+        revision: "2026-12-01-1",
+        content: "Updated Terms",
+        accepted: false,
+        has_previous_acceptance: true,
+        notice_due: true,
+      },
+    });
 
     await act(async () => {
       root.render(<EntryTermsGate><div data-testid="desk">Desk</div></EntryTermsGate>);
@@ -143,21 +185,21 @@ describe("post-login entry terms gate", () => {
 
   it("explains a temporary backend outage and retries without bypassing Terms verification", async () => {
     jest.useFakeTimers();
-    let termsRequests = 0;
-    api.get.mockImplementation((path) => {
-      if (path === "/legal/terms" && termsRequests === 0) {
-        termsRequests += 1;
+    let statusRequests = 0;
+    api.get.mockImplementation(() => {
+      if (statusRequests === 0) {
+        statusRequests += 1;
         return Promise.reject({ response: { status: 503 } });
       }
+      statusRequests += 1;
       return Promise.resolve({
-        data: path === "/legal/terms"
-          ? { revision: ENTRY_TERMS_REVISION, content: "Current Terms" }
-          : {
-              revision: ENTRY_TERMS_REVISION,
-              accepted: true,
-              has_previous_acceptance: true,
-              notice_due: false,
-            },
+        data: {
+          revision: ENTRY_TERMS_REVISION,
+          content: "Current Terms",
+          accepted: true,
+          has_previous_acceptance: true,
+          notice_due: false,
+        },
       });
     });
 
@@ -181,6 +223,8 @@ describe("post-login entry terms gate", () => {
     });
 
     expect(container.querySelector("[data-testid='desk']")).not.toBeNull();
-    expect(api.get).toHaveBeenCalledTimes(3);
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(api.get).toHaveBeenNthCalledWith(1, "/legal/terms/status");
+    expect(api.get).toHaveBeenNthCalledWith(2, "/legal/terms/status");
   });
 });

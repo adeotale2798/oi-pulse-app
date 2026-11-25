@@ -13,6 +13,11 @@ import { Settings2, Bell, Clock, Database, LayoutGrid, Activity, Shield } from "
 import { loadOISettings, saveOISettings, DEFAULT_OI_SETTINGS } from "@/lib/oiSettings";
 import { settingsAreWritable } from "@/lib/settingsWriteGuard";
 import { countChangedSettings } from "@/lib/settingsSnapshot";
+import {
+  ATM_DISTANCE_GUIDE_MAX_INTERVAL_PCT,
+  ATM_DISTANCE_GUIDE_MIN_INTERVAL_PCT,
+  isValidAtmDistanceGuideInterval,
+} from "@/lib/atmDistanceGuides";
 import InfoTip from "@/components/InfoTip";
 import OrderExecutionAdminSettings from "@/components/OrderExecutionAdminSettings";
 
@@ -99,6 +104,13 @@ function normalizeLoadedSettings(d) {
     const n = key === "threshold_pct" ? parseFloat(next[key]) : parseInt(next[key], 10);
     if (Number.isFinite(n)) next[key] = n;
   }
+  next.atm_distance_guides_enabled = typeof next.atm_distance_guides_enabled === "boolean"
+    ? next.atm_distance_guides_enabled
+    : true;
+  const guideInterval = Number(next.atm_distance_guide_interval_pct);
+  next.atm_distance_guide_interval_pct = isValidAtmDistanceGuideInterval(guideInterval)
+    ? guideInterval
+    : 0.5;
   return next;
 }
 
@@ -209,6 +221,8 @@ export default function SettingsModal({
           show_writer_defense: true,
           show_suggestion: true,
           show_chart_signals: false,
+          atm_distance_guides_enabled: true,
+          atm_distance_guide_interval_pct: 0.5,
           position_mark_glow_after_close: true,
           position_mark_glow_pct: 1,
           alert_toast_opacity: 90,
@@ -316,6 +330,12 @@ export default function SettingsModal({
       if (!enabledIndices.length || !alertIndices.length) {
         throw new Error("Select at least one currently available index for tracking and alerts.");
       }
+      const guideInterval = Number(settings.atm_distance_guide_interval_pct);
+      if (!isValidAtmDistanceGuideInterval(guideInterval)) {
+        throw new Error(
+          `ATM guide interval must be between ${ATM_DISTANCE_GUIDE_MIN_INTERVAL_PCT}% and ${ATM_DISTANCE_GUIDE_MAX_INTERVAL_PCT}% in 0.25% steps.`,
+        );
+      }
       let positionsPoll = parseInt(settings.positions_poll_interval_seconds, 10);
       if (!Number.isFinite(positionsPoll)) positionsPoll = 2;
       positionsPoll = Math.min(3600, Math.max(1, positionsPoll));
@@ -346,6 +366,8 @@ export default function SettingsModal({
         show_writer_defense: settings.show_writer_defense,
         show_suggestion: settings.show_suggestion !== false,
         show_chart_signals: settings.show_chart_signals,
+        atm_distance_guides_enabled: settings.atm_distance_guides_enabled !== false,
+        atm_distance_guide_interval_pct: guideInterval,
         position_mark_glow_after_close: settings.position_mark_glow_after_close !== false,
         position_mark_glow_pct: (() => {
           const v = Number(settings.position_mark_glow_pct);
@@ -1099,8 +1121,56 @@ export default function SettingsModal({
           {pane === "signals" ? (
           <>
           <div className="rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-[10px] leading-snug text-blue-800" data-testid="signal-storage-note">
-            These signal thresholds and alert windows are saved in this browser only; they do not change other users’ settings. Lot sizes below can be saved separately on this device or synced to the desk.
+            Signal thresholds and alert windows are saved in this browser only; they do not change other users’ settings. Admin chart display options below are shared desk settings. Lot sizes can be saved separately on this device or synced to the desk.
           </div>
+          {isAdmin ? (
+            <section className="space-y-3 rounded-md border border-slate-200 p-3" data-testid="atm-distance-guides-settings">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-widest text-slate-500">
+                  ATM distance guides
+                </div>
+                <p className="mt-1 text-[10px] leading-snug text-slate-500">
+                  Dotted guides on the OI Change chart extend across the currently visible strike range on both sides of ATM.
+                </p>
+              </div>
+              <label className="flex items-start gap-2 text-xs">
+                <Switch
+                  data-testid="atm-distance-guides-enabled"
+                  checked={settings.atm_distance_guides_enabled !== false}
+                  onCheckedChange={(enabled) => setSettings({ ...settings, atm_distance_guides_enabled: !!enabled })}
+                />
+                <span>
+                  <span className="block font-medium text-slate-700">Show ATM distance guides</span>
+                  <span className="block text-[10px] text-slate-500">Shared across the desk; applies to NIFTY, SENSEX, and BANKNIFTY.</span>
+                </span>
+              </label>
+              <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-2">
+                <Label htmlFor="atm-distance-guide-interval" className="text-xs text-slate-700">
+                  Interval from ATM
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="atm-distance-guide-interval"
+                    data-testid="atm-distance-guide-interval"
+                    type="number"
+                    min={ATM_DISTANCE_GUIDE_MIN_INTERVAL_PCT}
+                    max={ATM_DISTANCE_GUIDE_MAX_INTERVAL_PCT}
+                    step="0.25"
+                    value={settings.atm_distance_guide_interval_pct ?? 0.5}
+                    onChange={(event) => setSettings({
+                      ...settings,
+                      atm_distance_guide_interval_pct: event.target.value === "" ? "" : Number(event.target.value),
+                    })}
+                    className="pr-6 text-right font-mono-data text-xs"
+                  />
+                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-500">%</span>
+                </div>
+              </div>
+              <p className="text-[10px] leading-snug text-slate-500">
+                Interval 0.25%–2.00% in 0.25% steps. Signed labels sit above the chart; the last guide snaps to the nearest strike at each visible edge.
+              </p>
+            </section>
+          ) : null}
           <section className="space-y-3 pt-2">
             <div className="text-[11px] font-semibold uppercase tracking-widest text-slate-500 flex items-center gap-1">
               Huge OI shift popup (ATM ± 1 strikes)
