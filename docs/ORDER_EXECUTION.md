@@ -72,6 +72,19 @@ minutes between reconciliations to avoid rebuilding it from the full dump on
 every pass; the per-account Kite refresh for a missing contract remains in
 place.
 
+Auto RM resolves a position using Kite's `(exchange, tradingsymbol)` instrument
+key, then validates strike, expiry, option type, token, exchange, and segment
+from the instrument row. Kite's [documented instrument dump](https://kite.trade/docs/connect/v3/market-quotes/#instruments)
+can leave `name` blank for index derivatives; only in that case, the configured
+index name prefix identifies the underlying. A populated but mismatching `name`
+is still rejected. Strike and option type are never parsed from symbol spelling.
+
+The REST [order parameter documentation](https://kite.trade/docs/connect/v3/orders/#regular-order-parameters)
+currently omits BFO from its exchange list, while the [official Python SDK](https://github.com/zerodha/pykiteconnect/blob/master/kiteconnect/connect.py)
+defines `EXCHANGE_BFO`. The runtime preserves the BFO exchange returned by the
+account's position and matching instrument row; this workflow has been
+validated with a fake Kite client, not by sending a live BFO order.
+
 The combined status endpoint reads the owner-level broker/runtime state once
 for both features, and a successful account-setting PUT returns the updated
 feature state so the dashboard does not issue a redundant status request.
@@ -165,15 +178,16 @@ of browser connectivity.
   only arms the server-side Live gate and cannot repair a broker session.
 - Auto RM matches each candidate short option against Kite instrument metadata
   and reports its strike, option type, and expiry independently. Missing
-  metadata is surfaced as DEGRADED; the runtime never guesses contract details
-  from a trading symbol or acts on an unresolved contract. If the shared daily
-  instrument dump has no matching eligible contract, the runtime refreshes the
-  exchange instrument master through that account's own Kite session and caches
-  the result for up to six hours. If the refreshed master still cannot resolve the
-  contract, protection remains DEGRADED and no order is submitted. The live desk
-  index configuration must carry the Kite exchange as well as the instrument
-  name and segment; otherwise valid Kite rows cannot be matched and Auto RM
-  remains DEGRADED.
+  metadata is surfaced as DEGRADED; the runtime never guesses strike, expiry,
+  option type, or token from a trading symbol, and never acts on an unresolved
+  contract. Kite's documented index rows may have an empty `name`; in that case
+  only, a configured index name prefix identifies the underlying after exchange
+  and segment have matched. If the shared daily instrument dump has no matching
+  eligible contract, the runtime refreshes the exchange instrument master
+  through that account's own Kite session and caches the result for up to six
+  hours. If the refreshed master still cannot resolve the contract, protection
+  remains DEGRADED and no order is submitted. The live desk index configuration
+  must carry the Kite exchange, name, and segment.
 - The account settings dialog keeps loaded settings visible while streamed
   status changes refresh broker status, positions, or event history. Only its
   initial settings read uses the loading view; a failed initial read shows an
@@ -266,7 +280,9 @@ BUY orders whose exact exchange/trading-symbol resolves to a supported index
 option in the instrument master. The order must also pass the account's
 enabled-index, order-type, exemption, optional session-window, and ATM-distance
 rules; global Admin limits and coverage are intersected with the account's
-preferences. No contract is inferred from a symbol string.
+preferences. If Kite's instrument row has no `name`, the configured index
+prefix is used only to identify the underlying; strike, expiry, and option type
+remain sourced from instrument metadata.
 
 Monitor-only records a qualifying event and makes no broker changes. In Live
 mode, the runtime distinguishes opening exposure from a BUY that only closes a

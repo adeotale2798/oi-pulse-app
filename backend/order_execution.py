@@ -11,6 +11,8 @@ from datetime import datetime, time as dtime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 from typing import Any, Mapping, Sequence, TypeGuard
 
+from universe import match_symbol_prefix
+
 
 ORDER_TYPES = ("MARKET", "LIMIT", "SL", "SL-M")
 OPTION_TYPES = ("CE", "PE")
@@ -531,44 +533,64 @@ def normalize_account_settings(payload: Any, global_defaults: Mapping[str, Any])
 def recognized_index_option(
     instrument: Mapping[str, Any], index_configs: Mapping[str, Mapping[str, Any]]
 ) -> dict[str, Any] | None:
-    """Resolve option metadata from the instrument master, never symbol spelling."""
+    """Resolve Kite contract data, mapping unnamed index rows by symbol prefix."""
     instrument_type = str(instrument.get("instrument_type") or "").upper()
     if instrument_type not in OPTION_TYPES:
         return None
     name = str(instrument.get("name") or "").upper()
     exchange = str(instrument.get("exchange") or "").upper()
     segment = str(instrument.get("segment") or "").upper()
+    symbol = str(instrument.get("tradingsymbol") or "").upper()
+    # Kite's CSV can omit index derivative names; use the shared prefix resolver
+    # only for identity.
+    symbol_index = match_symbol_prefix(symbol) if not name else None
+    candidates: list[tuple[str, str]] = []
     for index_id, config in index_configs.items():
         if str(config.get("quote_kind") or "index").lower() != "index":
-            continue
-        if str(config.get("name") or "").upper() != name:
             continue
         if str(config.get("exchange") or "").upper() != exchange:
             continue
         if str(config.get("segment") or "").upper() != segment:
             continue
-        try:
-            strike = float(instrument["strike"])
-            token = int(instrument["instrument_token"])
-        except (KeyError, TypeError, ValueError):
-            return None
-        if not math.isfinite(strike) or strike <= 0 or token <= 0:
-            return None
-        expiry = instrument.get("expiry")
-        if expiry is None:
-            return None
-        return {
-            "index": str(index_id).upper(),
-            "strike": strike,
-            "option_type": instrument_type,
-            "expiry": expiry,
-            "exchange": exchange,
-            "segment": segment,
-            "instrument_token": token,
-            "tradingsymbol": str(instrument.get("tradingsymbol") or ""),
-            "tick_size": instrument.get("tick_size"),
-        }
-    return None
+        configured_name = str(config.get("name") or "").upper()
+        if name:
+            if configured_name != name:
+                continue
+        elif not configured_name or symbol_index != configured_name:
+            continue
+        candidates.append((configured_name, index_id))
+    if not candidates:
+        return None
+    longest_name = max(len(configured_name) for configured_name, _ in candidates)
+    matches = [
+        index_id
+        for configured_name, index_id in candidates
+        if len(configured_name) == longest_name
+    ]
+    if len(matches) != 1:
+        return None
+    index_id = matches[0]
+    try:
+        strike = float(instrument["strike"])
+        token = int(instrument["instrument_token"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(strike) or strike <= 0 or token <= 0:
+        return None
+    expiry = instrument.get("expiry")
+    if expiry is None:
+        return None
+    return {
+        "index": str(index_id).upper(),
+        "strike": strike,
+        "option_type": instrument_type,
+        "expiry": expiry,
+        "exchange": exchange,
+        "segment": segment,
+        "instrument_token": token,
+        "tradingsymbol": str(instrument.get("tradingsymbol") or ""),
+        "tick_size": instrument.get("tick_size"),
+    }
 
 
 def atm_distance_percentage(strike: Any, spot: Any) -> float:
