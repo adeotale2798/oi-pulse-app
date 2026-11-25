@@ -233,15 +233,25 @@ protection.
 
 The Admin menu's **Daily execution audit** page is a read-only, current-IST-day
 view of existing Kill Switch and Auto RM events/protection mappings joined to
-the current Admin Kite orderbook and trade book. It adds no audit-specific
-Mongo writes or retention. Order IDs and broker statuses are shown separately
-from the app's recorded outcome; filled and pending quantities come from the
-broker snapshot. If an ambiguous submission is absent from the current
-orderbook, the page marks it unconfirmed rather than treating absence as proof
-that Kite rejected it. If the broker snapshot is unavailable, the page still
-shows existing app records and explicitly marks broker evidence unavailable.
-The endpoint is Admin-authenticated and never reads member or guest execution
-records.
+the current Admin Kite orderbook and trade book. The runtime writes daily,
+account-scoped summaries into the existing events collection for Kill Switch
+eligibility checks, runtime processing failures, and Auto RM position
+reconciliations. Each summary retains its latest pass/fail or protection
+outcome, sanitized error detail, last-attempt time, and number of recorded
+evaluations; this count is not a count of broker orders. Aggregating by day and
+order/position keeps repeated polling from creating an unbounded row per tick.
+The audit page itself is read-only and creates no separate report or
+audit-specific collection.
+
+Order IDs and broker statuses are shown separately from the app's recorded
+outcome; filled and pending quantities come from the broker snapshot. Failed
+quote checks and unresolved contract metadata are recorded before the runtime
+returns without a protection action. If an ambiguous submission is absent from
+the current orderbook, the page marks it unconfirmed rather than treating
+absence as proof that Kite rejected it. If the broker snapshot is unavailable,
+the page still shows app records and explicitly marks broker evidence
+unavailable. The endpoint is Admin-authenticated and never reads member or
+guest execution records.
 
 ## What the runtime does
 

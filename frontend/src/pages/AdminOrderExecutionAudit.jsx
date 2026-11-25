@@ -26,11 +26,15 @@ function formatTime(value) {
 
 function statusClass(status) {
   const normalized = String(status || "").toUpperCase();
-  if (normalized === "FILLED" || normalized === "COMPLETE") {
+  if (["FILLED", "COMPLETE", "PROTECTED", "ACTIVE", "PASS"].includes(normalized)) {
     return "border-emerald-200 bg-emerald-50 text-emerald-800";
   }
-  if (normalized.includes("REJECTED")) return "border-rose-200 bg-rose-50 text-rose-800";
-  if (normalized.includes("UNCONFIRMED") || normalized.includes("UNAVAILABLE")) {
+  if (["FAILED", "DEGRADED", "REJECTED"].includes(normalized) || normalized.includes("FAIL")) {
+    return "border-rose-200 bg-rose-50 text-rose-800";
+  }
+  if (["SKIPPED", "DEFERRED"].includes(normalized)
+    || normalized.includes("UNCONFIRMED")
+    || normalized.includes("UNAVAILABLE")) {
     return "border-amber-200 bg-amber-50 text-amber-900";
   }
   if (normalized.includes("PARTIAL") || normalized === "OPEN" || normalized.includes("PENDING")) {
@@ -41,6 +45,35 @@ function statusClass(status) {
 
 function Quantity({ value }) {
   return value == null ? "—" : Number(value).toLocaleString("en-IN");
+}
+
+function CheckEvidence({ checks, applicationStatus }) {
+  if (!checks?.length) return null;
+  return (
+    <ul className="mt-1 space-y-0.5">
+      {checks.map((check, index) => {
+        const result = check.result
+          || (check.passed
+            ? "PASS"
+            : String(applicationStatus).toUpperCase() === "SKIPPED"
+              ? "NOT MET"
+              : "FAIL");
+        const resultClass = result === "PASS"
+          ? "text-emerald-700"
+          : result === "FAIL"
+            ? "text-rose-700"
+            : result === "NOT MET"
+              ? "text-amber-800"
+              : "text-slate-600";
+        return (
+          <li key={`${check.name}-${index}`} className={resultClass}>
+            {String(check.name || "check").replace(/_/g, " ")}: {result}
+            {check.detail != null && ` · ${String(check.detail)}`}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function AuditRow({ row }) {
@@ -81,7 +114,11 @@ function AuditRow({ row }) {
           Trades: {row.tradeCount == null ? "unavailable" : `${row.tradeCount} / ${Number(row.tradeQuantity || 0).toLocaleString("en-IN")} qty`}
         </div>
       </td>
-      <td className="max-w-xs px-3 py-3 text-xs text-slate-600">{row.detail || "—"}</td>
+      <td className="max-w-xs px-3 py-3 text-xs text-slate-600">
+        {row.detail || "—"}
+        {row.attemptCount != null && <div className="mt-1">{row.recordCountLabel}: {row.attemptCount}</div>}
+        <CheckEvidence checks={row.checks} applicationStatus={row.applicationStatus} />
+      </td>
     </tr>
   );
 }
@@ -126,11 +163,13 @@ function AuditCard({ row }) {
           </div>
         </div>
       </div>
-      {(row.applicationStatus || row.cancellationStatus || row.detail) && (
+      {(row.applicationStatus || row.cancellationStatus || row.detail || row.checks.length > 0) && (
         <div className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-600">
           {row.applicationStatus && <div>App: {row.applicationStatus}</div>}
           {row.cancellationStatus && <div>Cancel: {row.cancellationStatus}</div>}
           {row.detail && <div className="mt-1 break-words">{row.detail}</div>}
+          {row.attemptCount != null && <div className="mt-1">{row.recordCountLabel}: {row.attemptCount}</div>}
+          <CheckEvidence checks={row.checks} applicationStatus={row.applicationStatus} />
         </div>
       )}
     </article>
@@ -158,10 +197,11 @@ export default function AdminOrderExecutionAudit() {
         navigate("/admin/login", { replace: true });
         return;
       }
-      setError(
-        requestError?.response?.data?.detail
-        || (status === 403 ? "This audit is available to the Admin only." : "Could not load today's execution audit. Retry after checking the connection.")
-      );
+      const detail = requestError?.response?.data?.detail;
+      setError(status === 503 && /Admin authentication is temporarily unavailable/i.test(detail || "")
+        ? "Admin authentication is temporarily unavailable. The server could not verify the saved Admin session, so this is not proof of an invalid password. Retry; server logs contain a sanitized session-store diagnostic."
+        : detail
+          || (status === 403 ? "This audit is available to the Admin only." : "Could not load today's execution audit. Retry after checking the connection."));
     } finally {
       setLoading(false);
     }
@@ -221,15 +261,18 @@ export default function AdminOrderExecutionAudit() {
         <section className="mb-4 flex items-start gap-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
           <Activity className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            Read-only view. It reads existing Kill Switch / Auto RM safety records and today's Kite orderbook and trades;
-            it does not create or persist audit rows. A missing orderbook match is marked unconfirmed, not assumed rejected.
+            Read-only view. The runtime persists day-scoped check results and attempt counts for Kill Switch / Auto RM;
+            this page reads those records with today's Kite orderbook and trades. A missing orderbook match is unconfirmed, not assumed rejected.
           </p>
         </section>
 
         {error && (
           <section role="alert" className="mb-4 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>{error}</div>
+            <div className="flex-1">{error}</div>
+            <Button type="button" variant="outline" size="sm" onClick={() => setRefreshKey((value) => value + 1)}>
+              Retry
+            </Button>
           </section>
         )}
 
@@ -292,7 +335,9 @@ export default function AdminOrderExecutionAudit() {
             <div className="p-8 text-center text-sm text-slate-500">Loading today's audit…</div>
           ) : rows.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
-              No Kill Switch or Auto RM records were found for this IST day.
+              {error
+                ? "Audit data could not be loaded. Retry to check the Admin session and database connection."
+                : "No Kill Switch or Auto RM records were found for this IST day."}
             </div>
           ) : (
             <>
@@ -321,7 +366,7 @@ export default function AdminOrderExecutionAudit() {
 
         {!loading && data?.read_only && (
           <p className="mt-3 text-right text-[11px] text-slate-500">
-            Snapshot refreshed {formatTime(data.generated_at)} · no audit-specific database writes
+            Snapshot refreshed {formatTime(data.generated_at)} · runtime records are read-only here
           </p>
         )}
       </div>

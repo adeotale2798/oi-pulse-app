@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 import math
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -42,6 +43,8 @@ INSTRUMENT_MAP_CACHE_SECONDS = 5 * 60
 
 def runtime_error_message(exc: BaseException) -> str:
     """Expose an actionable runtime state without leaking broker exception text."""
+    if type(exc).__name__.lower() == "networkexception":
+        return "Kite reported a network failure; inspect the execution audit for the sanitized broker detail."
     if isinstance(exc, ValueError):
         return (
             "Broker data or account configuration was invalid; reconnect Kite and "
@@ -50,6 +53,30 @@ def runtime_error_message(exc: BaseException) -> str:
     if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
         return "Broker connection failed; reconnect Kite and retry."
     return "Order Execution could not reconcile this account; check server logs and retry."
+
+
+def _sanitize_audit_detail(value: Any) -> str:
+    detail = str(value or "").strip()
+    detail = re.sub(
+        r"(?i)\b(authorization)(\s*[:=]\s*)(?:Bearer|Basic)\s+\S+",
+        r"\1\2[redacted]",
+        detail,
+    )
+    detail = re.sub(
+        r"(?i)\b(api[_-]?key|api[_-]?secret|access[_-]?token|authorization|password|token)"
+        r"(\s*[:=]\s*)([^\s,;]+)",
+        r"\1\2[redacted]",
+        detail,
+    )
+    detail = re.sub(r"https?://[^/\s:@]+:[^@\s/]+@", "https://[redacted]@", detail)
+    return detail[:300]
+
+
+def audit_error_detail(exc: BaseException) -> str:
+    """Keep useful broker error context while removing credential-like values."""
+    error_type = type(exc).__name__
+    detail = _sanitize_audit_detail(exc)
+    return f"{error_type}: {detail}"[:300] if detail else error_type
 
 
 def _is_order_session_open() -> bool:
@@ -472,10 +499,10 @@ class OrderExecutionRuntime:
     async def _account_worker(self, owner_id: str, queue: asyncio.Queue) -> None:
         while True:
             message = await queue.get()
+            monitor = self._monitors.get(owner_id)
+            if monitor is None:
+                continue
             try:
-                monitor = self._monitors.get(owner_id)
-                if not monitor:
-                    continue
                 async with monitor.lock:
                     if message["type"] == "connected":
                         await self._set_broker(owner_id, True, "RECONCILING")
@@ -513,6 +540,27 @@ class OrderExecutionRuntime:
             except Exception as exc:
                 logger.exception("Order Execution event processing failed for %s", owner_id)
                 detail = runtime_error_message(exc)
+                order = message.get("order") or {}
+                for feature in ("kill_switch", "auto_rm"):
+                    if not monitor.account_settings[feature]["enabled"]:
+                        continue
+                    await self._record_attempt(
+                        owner_id,
+                        feature,
+                        f"runtime:{message.get('type') or 'unknown'}",
+                        {
+                            "event_type": "runtime_processing_error",
+                            "status": "DEGRADED",
+                            "stage": str(message.get("type") or "unknown"),
+                            "tradingsymbol": str(
+                                order.get("tradingsymbol") or ""
+                            ).upper() or None,
+                            "broker_order_id": str(order.get("order_id") or "") or None,
+                            "error": audit_error_detail(exc),
+                            "error_type": type(exc).__name__,
+                            "status_message": detail,
+                        },
+                    )
                 await self._set_broker(owner_id, True, "DEGRADED", detail)
                 await self._set_degraded(
                     owner_id, ("kill_switch", "auto_rm"), detail
@@ -627,11 +675,39 @@ class OrderExecutionRuntime:
             return False
         if str(order.get("transaction_type") or "").upper() != "BUY":
             return False
+        exchange = str(order.get("exchange") or "").upper()
+        symbol = str(order.get("tradingsymbol") or "").upper()
         session = settings["session_restriction"]
         if not is_within_session_window(session["enabled"], session["start"], session["end"]):
+            await self._record_attempt(
+                monitor.owner_id, "kill_switch",
+                f"order:{order.get('order_id') or symbol}",
+                {
+                    "event_type": "kill_switch_check",
+                    "stage": "eligibility",
+                    "status": "SKIPPED",
+                    "broker_order_id": str(order.get("order_id") or "") or None,
+                    "tradingsymbol": symbol,
+                    "error": "Order arrived outside the configured monitoring time window",
+                    "checks": [{"name": "session_window", "passed": False}],
+                },
+            )
             return False
         order_type = str(order.get("order_type") or "").upper()
         if order_type not in settings["order_types"]:
+            await self._record_attempt(
+                monitor.owner_id, "kill_switch",
+                f"order:{order.get('order_id') or symbol}",
+                {
+                    "event_type": "kill_switch_check",
+                    "stage": "eligibility",
+                    "status": "SKIPPED",
+                    "broker_order_id": str(order.get("order_id") or "") or None,
+                    "tradingsymbol": symbol,
+                    "error": f"Order type {order_type or 'unknown'} is not enabled",
+                    "checks": [{"name": "order_type", "passed": False}],
+                },
+            )
             return False
         protective_mapping = await self.db.order_execution_protections.find_one(
             {
@@ -643,27 +719,92 @@ class OrderExecutionRuntime:
             {"_id": 1},
         )
         if protective_mapping:
+            await self._record_attempt(
+                monitor.owner_id, "kill_switch",
+                f"order:{order.get('order_id') or symbol}",
+                {
+                    "event_type": "kill_switch_check",
+                    "stage": "eligibility",
+                    "status": "SKIPPED",
+                    "broker_order_id": str(order.get("order_id") or "") or None,
+                    "tradingsymbol": symbol,
+                    "error": "Order is already mapped to an Auto RM protective order",
+                    "checks": [{"name": "not_auto_rm_order", "passed": False}],
+                },
+            )
             return False
-        exchange = str(order.get("exchange") or "").upper()
-        symbol = str(order.get("tradingsymbol") or "").upper()
         instrument = self._instrument_for(exchange, symbol)
         contract = recognized_index_option(instrument or {}, self.index_config_provider())
+        candidate = exchange in ("NFO", "BFO") and symbol.endswith(("CE", "PE"))
         if not contract:
+            if candidate:
+                await self._record_attempt(
+                    monitor.owner_id,
+                    "kill_switch",
+                    f"order:{order.get('order_id') or symbol}",
+                    {
+                        "event_type": "kill_switch_check",
+                        "stage": "contract_metadata",
+                        "status": "FAILED",
+                        "broker_order_id": str(order.get("order_id") or "") or None,
+                        "tradingsymbol": symbol,
+                        "error": (
+                            "Kite instrument metadata is missing or does not identify "
+                            "a configured index option; no protection action was taken"
+                        ),
+                        "checks": [{"name": "recognized_index_option", "passed": False}],
+                    },
+                )
             return False
+        checks = [
+            {"name": "recognized_index_option", "passed": True, "detail": contract["index"]},
+            {"name": "session_window", "passed": True},
+            {"name": "order_type", "passed": True, "detail": order_type},
+            {"name": "not_auto_rm_order", "passed": True},
+        ]
         cfg = self.index_config_provider().get(contract["index"], {})
         quote_symbol = cfg.get("quote_symbol")
         if not quote_symbol:
+            error = "Underlying quote symbol is unavailable"
+            await self._record_attempt(
+                monitor.owner_id, "kill_switch",
+                f"order:{order.get('order_id') or symbol}",
+                {
+                    "event_type": "kill_switch_check",
+                    "stage": "underlying_quote",
+                    "status": "FAILED",
+                    "broker_order_id": str(order.get("order_id") or "") or None,
+                    "tradingsymbol": symbol,
+                    "error": error,
+                    "checks": checks + [{"name": "underlying_quote", "passed": False}],
+                },
+            )
             await self._set_feature_status(
                 monitor.owner_id,
                 "kill_switch",
                 "DEGRADED",
-                error="Underlying quote symbol is unavailable",
+                error=error,
             )
             return True
         try:
             quotes = await asyncio.to_thread(monitor.context["kite"].quote, [quote_symbol])
             spot = float((quotes.get(quote_symbol) or {}).get("last_price") or 0)
         except Exception as exc:
+            detail = audit_error_detail(exc)
+            await self._record_attempt(
+                monitor.owner_id, "kill_switch",
+                f"order:{order.get('order_id') or symbol}",
+                {
+                    "event_type": "kill_switch_check",
+                    "stage": "underlying_quote",
+                    "status": "FAILED",
+                    "broker_order_id": str(order.get("order_id") or "") or None,
+                    "tradingsymbol": symbol,
+                    "error": detail,
+                    "error_type": type(exc).__name__,
+                    "checks": checks + [{"name": "underlying_quote", "passed": False}],
+                },
+            )
             await self._set_feature_status(
                 monitor.owner_id,
                 "kill_switch",
@@ -672,11 +813,25 @@ class OrderExecutionRuntime:
             )
             return True
         if not math.isfinite(spot) or spot <= 0:
+            error = "Underlying spot price is invalid"
+            await self._record_attempt(
+                monitor.owner_id, "kill_switch",
+                f"order:{order.get('order_id') or symbol}",
+                {
+                    "event_type": "kill_switch_check",
+                    "stage": "underlying_quote",
+                    "status": "FAILED",
+                    "broker_order_id": str(order.get("order_id") or "") or None,
+                    "tradingsymbol": symbol,
+                    "error": error,
+                    "checks": checks + [{"name": "underlying_quote", "passed": False}],
+                },
+            )
             await self._set_feature_status(
                 monitor.owner_id,
                 "kill_switch",
                 "DEGRADED",
-                error="Underlying spot price is invalid",
+                error=error,
             )
             return True
         effective_settings = {
@@ -709,14 +864,57 @@ class OrderExecutionRuntime:
         eligible, distance = is_near_atm_index_buy(
             order=order, contract=contract, spot=spot, settings=effective_settings
         )
+        index_enabled = bool(
+            effective_settings.get("indices", {}).get(contract["index"])
+            or contract["index"] in effective_settings.get("additional_indices", [])
+        )
+        symbol = str(order.get("tradingsymbol") or "").upper()
+        tag = str(order.get("tag") or "").upper()
+        not_exempted = not (
+            symbol in effective_settings.get("allowlisted_symbols", [])
+            or tag in effective_settings.get("allowlisted_tags", [])
+        )
+        within_atm_band = (
+            distance is not None
+            and distance <= float(effective_settings["atm_exclusion_percentage"])
+        )
+        checks.extend([
+            {"name": "admin_index_policy", "passed": index_enabled},
+            {
+                "name": "admin_order_type_policy",
+                "passed": order_type in effective_settings.get("order_types", []),
+            },
+            {"name": "not_allowlisted", "passed": not_exempted},
+            {"name": "within_atm_band", "passed": within_atm_band, "detail": distance},
+        ])
         if not eligible:
+            reasons = [
+                check["name"] for check in checks if not check["passed"]
+            ]
+            await self._record_attempt(
+                monitor.owner_id, "kill_switch",
+                f"order:{order.get('order_id') or symbol}",
+                {
+                    "event_type": "kill_switch_check",
+                    "stage": "eligibility",
+                    "status": "SKIPPED",
+                    "broker_order_id": str(order.get("order_id") or "") or None,
+                    "tradingsymbol": symbol,
+                    "underlying_spot": spot,
+                    "atm_distance_percentage": distance,
+                    "error": "Order did not qualify: " + ", ".join(reasons),
+                    "checks": checks,
+                },
+            )
             return False
+        checks.append({"name": "kill_switch_eligibility", "passed": True})
         key = order_event_key(monitor.owner_id, order)
         event_key = f"ks:{key}"
         event = {
             "event_key": event_key,
             "owner_id": monitor.owner_id,
             "feature": "kill_switch",
+            "checks": checks,
             "broker_order_id": str(order.get("order_id") or ""),
             "trading_symbol": symbol,
             "index": contract["index"],
@@ -735,6 +933,7 @@ class OrderExecutionRuntime:
             "processing_started_at": datetime.now(timezone.utc),
             "created_at": datetime.now(timezone.utc),
             "status": "RECEIVED",
+            "checks": checks,
         }
         started_mono = time.monotonic()
         try:
@@ -769,7 +968,11 @@ class OrderExecutionRuntime:
         if settings["mode"] != "live" or not self.live_gate(global_settings, monitor.role):
             await self.db.order_execution_events.update_one(
                 {"event_key": event_key},
-                {"$set": {"status": "MONITORED", "would_cancel": bool(order.get("pending_quantity"))}},
+                {"$set": {
+                    "status": "MONITORED",
+                    "would_cancel": bool(order.get("pending_quantity")),
+                    "checks": checks,
+                }},
             )
             await self._set_feature_status(
                 monitor.owner_id,
@@ -1617,6 +1820,57 @@ class OrderExecutionRuntime:
             orders, instruments, settings
         )
         reconciled_at = datetime.now(timezone.utc)
+        for summary in summaries:
+            symbol = str(summary.get("tradingsymbol") or "").upper()
+            if not symbol:
+                continue
+            result_status = str(summary.get("status") or "UNKNOWN").upper()
+            detail = summary.get("error")
+            if not detail:
+                detail = (
+                    "Protective stop confirmed by Kite"
+                    if result_status == "PROTECTED"
+                    else "Monitor-only; no broker order was submitted"
+                    if result_status == "MONITORING"
+                    else f"Reconciliation result: {result_status}"
+                )
+            await self._record_attempt(
+                monitor.owner_id,
+                "auto_rm",
+                (
+                    f"position:{summary.get('exchange') or ''}:"
+                    f"{symbol}:{summary.get('product') or ''}"
+                ),
+                {
+                    "event_type": "auto_rm_attempt",
+                    "stage": "position_reconciliation",
+                    "status": result_status,
+                    "tradingsymbol": symbol,
+                    "exchange": summary.get("exchange"),
+                    "product": summary.get("product"),
+                    "quantity": summary.get("quantity"),
+                    "broker_order_id": summary.get("protective_order_id"),
+                    "error": _sanitize_audit_detail(detail),
+                    "checks": [{
+                        "name": "protective_order_state",
+                        "passed": result_status == "PROTECTED",
+                        "result": (
+                            "PASS"
+                            if result_status == "PROTECTED"
+                            else "FAIL"
+                            if result_status in ("DEGRADED", "REJECTED")
+                            else "INFO"
+                        ),
+                        "detail": result_status,
+                    }],
+                    "last_action": (
+                        "Protective stop confirmed"
+                        if result_status == "PROTECTED"
+                        else "No protective stop action confirmed"
+                    ),
+                    "created_at": reconciled_at,
+                },
+            )
         await self.db.order_execution_states.update_one(
             {"owner_id": monitor.owner_id},
             {"$set": {
@@ -2678,6 +2932,43 @@ class OrderExecutionRuntime:
             )
         except Exception:
             logger.exception("Could not persist Order Execution event")
+
+    async def _record_attempt(
+        self,
+        owner_id: str,
+        feature: str,
+        identity: str,
+        values: Mapping[str, Any],
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        day = now_ist().date().isoformat()
+        key_digest = hashlib.sha256(
+            f"{day}\x1f{owner_id}\x1f{feature}\x1f{identity}".encode("utf-8")
+        ).hexdigest()
+        record = dict(values)
+        if record.get("error"):
+            record["error"] = _sanitize_audit_detail(record["error"])
+        record["created_at"] = now
+        record["last_attempt_at"] = now
+        # Collapse frequent polling into one daily subject record while retaining the latest outcome and count.
+        try:
+            await self.db.order_execution_events.update_one(
+                {"event_key": f"attempt:{key_digest}"},
+                {
+                    "$setOnInsert": {
+                        "event_key": f"attempt:{key_digest}",
+                        "owner_id": owner_id,
+                        "feature": feature,
+                    },
+                    "$set": record,
+                    "$inc": {"attempt_count": 1},
+                },
+                upsert=True,
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist %s attempt audit for account %s", feature, owner_id
+            )
 
     async def _persist_unmonitored_update(
         self,

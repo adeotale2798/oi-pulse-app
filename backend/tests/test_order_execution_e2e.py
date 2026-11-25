@@ -5,13 +5,57 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from order_execution import DEFAULT_ACCOUNT_SETTINGS, DEFAULT_GLOBAL_SETTINGS
-from order_execution_runtime import OrderExecutionRuntime
+import order_execution_runtime as runtime_module
+from order_execution_runtime import OrderExecutionRuntime, audit_error_detail, runtime_error_message
 
 
 OWNER_ID = "oe:test-member:test-kite-account"
 BUY_SYMBOL = "NIFTY-BUY-TEST"
 SHORT_SYMBOL = "NIFTY-SHORT-TEST"
 QUOTE_SYMBOL = "NSE:NIFTY 50"
+
+
+def test_network_exception_audit_detail_keeps_cause_but_redacts_credentials():
+    class NetworkException(Exception):
+        pass
+
+    detail = audit_error_detail(NetworkException(
+        "request failed access_token=broker-token api_key=broker-key "
+        "Authorization: Bearer auth-header-secret"
+    ))
+
+    assert detail.startswith("NetworkException: request failed")
+    assert "broker-token" not in detail
+    assert "broker-key" not in detail
+    assert "auth-header-secret" not in detail
+    assert "Kite reported a network failure" in runtime_error_message(
+        NetworkException("request failed")
+    )
+
+
+@pytest.mark.asyncio
+async def test_kill_switch_session_skip_is_audited_before_contract_lookup(monkeypatch):
+    runtime, db, kite, account_settings = _build_simulator(monkeypatch, "live")
+    account_settings["kill_switch"]["session_restriction"]["enabled"] = True
+    monitor = SimpleNamespace(
+        owner_id=OWNER_ID,
+        account_settings={"kill_switch": account_settings["kill_switch"]},
+    )
+    monkeypatch.setattr(runtime_module, "is_within_session_window", lambda *_args: False)
+    monkeypatch.setattr(
+        runtime,
+        "_instrument_for",
+        lambda *_args: pytest.fail("contract metadata must not be checked outside the session"),
+    )
+
+    handled = await runtime._handle_kill_switch_order(
+        monitor, kite.order_rows[0], [], [], [], {}
+    )
+
+    event = db.order_execution_events.rows[0]
+    assert handled is False
+    assert event["status"] == "SKIPPED"
+    assert event["checks"] == [{"name": "session_window", "passed": False}]
 
 
 class _Cursor:
@@ -84,6 +128,8 @@ class _MemoryCollection:
                 self._set_path(row, key, value)
         for key, value in (update.get("$set") or {}).items():
             self._set_path(row, key, value)
+        for key, value in (update.get("$inc") or {}).items():
+            self._set_path(row, key, row.get(key, 0) + value)
 
     async def count_documents(self, query):
         return sum(self._matches(row, query) for row in self.rows)
@@ -460,7 +506,18 @@ async def test_live_kill_switch_stays_degraded_when_underlying_quote_fails(monke
         )
         feature = db.order_execution_states.rows[0]["features"]["kill_switch"]
         assert feature["error"]
-        assert db.order_execution_events.rows == []
+        check_event = next(
+            event for event in db.order_execution_events.rows
+            if event.get("event_type") == "kill_switch_check"
+        )
+        assert check_event["status"] == "FAILED"
+        assert check_event["stage"] == "underlying_quote"
+        assert "ValueError: simulated invalid underlying quote" in check_event["error"]
+        assert check_event["checks"][-1] == {
+            "name": "underlying_quote",
+            "passed": False,
+        }
+        assert check_event["attempt_count"] >= 1
         assert kite.cancelled == []
         assert kite.placed == []
 
@@ -497,8 +554,15 @@ async def test_monitor_only_stream_records_simulated_actions_without_broker_muta
             event for event in db.order_execution_events.rows
             if event.get("feature") == "kill_switch"
         )
+        auto_rm_attempt = next(
+            event for event in db.order_execution_events.rows
+            if event.get("event_type") == "auto_rm_attempt"
+        )
         assert kill_event["status"] == "MONITORED"
         assert kill_event["would_cancel"] is True
+        assert auto_rm_attempt["status"] == "MONITORING"
+        assert auto_rm_attempt["checks"][0]["result"] == "INFO"
+        assert auto_rm_attempt["attempt_count"] >= 1
         assert kite.cancelled == []
         assert kite.placed == []
         assert db.order_execution_protections.rows[0]["status"] == "MONITORING"
@@ -565,7 +629,12 @@ async def test_failed_broker_reconciliation_degrades_without_submitting_orders(m
         assert db.order_execution_states.rows[0]["broker"]["connected"] is True
         assert kite.cancelled == []
         assert kite.placed == []
-        assert db.order_execution_events.rows == []
+        assert {
+            event.get("event_type") for event in db.order_execution_events.rows
+        } == {"runtime_processing_error"}
+        assert {
+            event.get("feature") for event in db.order_execution_events.rows
+        } == {"kill_switch", "auto_rm"}
         assert db.order_execution_protections.rows == []
     finally:
         await runtime._stop_monitor(OWNER_ID)
@@ -596,7 +665,12 @@ async def test_malformed_broker_snapshot_degrades_before_any_order_mutation(monk
         assert db.order_execution_states.rows[0]["broker"]["status"] == "DEGRADED"
         assert kite.cancelled == []
         assert kite.placed == []
-        assert db.order_execution_events.rows == []
+        assert {
+            event.get("event_type") for event in db.order_execution_events.rows
+        } == {"runtime_processing_error"}
+        assert {
+            event.get("feature") for event in db.order_execution_events.rows
+        } == {"kill_switch", "auto_rm"}
         assert db.order_execution_protections.rows == []
     finally:
         await runtime._stop_monitor(OWNER_ID)
