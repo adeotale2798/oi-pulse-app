@@ -193,7 +193,14 @@ describe("Events monthly calendar", () => {
     const scrollRegion = directory.querySelector('[data-testid="events-directory-scroll"]');
     expect(scrollRegion.className)
       .toContain("min-h-0 flex-1 overflow-y-auto");
-    expect(scrollRegion.style.maxHeight).toBe("min(34rem, 45vh)");
+    expect(scrollRegion.style.maxHeight).not.toBe("min(34rem, 45vh)");
+
+    const calendarPanel = container.querySelector('[data-testid="events-calendar-panel"]');
+    expect(calendarPanel.className).toContain("h-full");
+    expect(calendarPanel.className).toContain("overflow-y-auto");
+    expect(layout.querySelector('[data-testid="events-directory-column"]').className)
+      .toContain("h-full");
+
     const pastDisclosure = directory.querySelector('[data-testid="events-directory-past-toggle"]');
     expect(pastDisclosure.getAttribute("aria-expanded")).toBe("false");
     expect(scrollRegion.contains(pastDisclosure)).toBe(false);

@@ -189,7 +189,7 @@ export default function HolidaysTab() {
         data-testid="events-calendar-layout"
       >
         <div
-          className="hidden min-w-0 shrink-0 md:block md:min-h-0"
+          className="hidden h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain pr-1 md:block"
           data-testid="events-calendar-panel"
         >
       <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4" aria-label="Monthly market events calendar">
@@ -374,7 +374,7 @@ export default function HolidaysTab() {
 
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3" data-testid="events-directory-column">
+        <div className="flex h-full min-h-0 min-w-0 flex-col gap-3" data-testid="events-directory-column">
           <section className="hidden shrink-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4 md:block" aria-labelledby="selected-events-title" data-testid="calendar-day-details">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -457,10 +457,7 @@ export default function HolidaysTab() {
         <div
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1"
           data-testid="events-directory-scroll"
-          style={{
-            WebkitOverflowScrolling: "touch",
-            maxHeight: "min(34rem, 45vh)",
-          }}
+          style={{ WebkitOverflowScrolling: "touch" }}
         >
         <div data-testid="events-directory-list">
           <ol className="divide-y divide-slate-100 rounded-lg border border-slate-100" aria-label="Upcoming events and holidays">

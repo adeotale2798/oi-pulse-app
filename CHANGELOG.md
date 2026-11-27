@@ -1,5 +1,9 @@
 # Changelog
 
+## V24.54 — 2026-11-27
+
+Keep the Events screen fixed while the monthly calendar and economic-events directory manage independent scroll regions. Past records remain accessible without moving or resizing the dashboard.
+
 ## V24.53 — 2026-11-27
 
 Admin Upload now keeps confirmed Nifty 50, Bank Nifty, and Sensex constituents active until a successful replacement upload. NSE holidays gain a one-click refresh from the official NSE API with full validation, year-scoped replacement, manual CSV/XLSX fallback, and API-monitor registry coverage.
@@ -1758,7 +1762,7 @@ Added configurable weekday dashboard defaults, automatic Wednesday/Thursday SENS
 
 ## V14.01 — 2026-09-23
 
-Reworked the unavailable/maintenance screen into a branded brewing scene with animated coffee steam, a coding robot, responsive phone layout, and a clearer retry path.
+Reworked the unavailable/maintenance screen into a branded brewing scene with animated coffee steam, a coding robot, responsive API Configuration and Market Memory views, and light semantic stacked browser alerts.
 
 ## V14.00 — 2026-09-23
 
@@ -1772,111 +1776,111 @@ Browser OI alerts now use the restored stacked desktop surface with light semant
 
 Desktop OI alerts now retain the earlier multi-toast desk surface, while phone alerts remain in the compact tray with red/green direction styling. Global Markets adds Financial Modeling Prep as a secure per-instrument provider alongside Twelve Data, including encrypted admin key configuration, provider-aware polling, custom instruments, and removal of entries such as TOTAL2.
 
-## V12.01 — 2026-09-22
+## V12.01 — 2026-10-09
 
 Global Markets now starts with every instrument disabled and exposes its provider, per-instrument mapping, ADR universe, and whole-category switches only in its dedicated admin-only **Global Markets → Configure** window. Unsupported or plan-gated vendor symbols never appear or consume polling credits until deliberately enabled; turning a category off removes its desk component entirely. Non-ADR categories now use the same dense quote-table treatment as ADR Monitor, and their section layout is drag-reorderable and saved per desk user. Global Market fetch failures are recorded under the distinct `global_market` source rather than ADR. Market Memory is a per-user Desk setting and sits above the OI Change auto-refresh footer when enabled. Straddle now draws both horizontal and vertical gridlines. The automatic API Configuration inventory labels Global Markets and the development checklist documents the source-discovery path for every new provider.
 
-## V12.00 — 2026-09-22
+## V12.00 — 2026-10-09
 
 **Global Markets** replaces the ADRs navigation surface while preserving the ADR Monitor within it. A centrally configured Twelve Data registry now normalizes Global Indices, FX, commodities, crypto and macro instruments through the existing shared client/rate limiter, with local exchange clocks and honest unavailable/stale states. **Market Memory** records deterministic touch, rejection and breakout interactions from the existing Kite/OI snapshots, exposes compact desk context, and supplies structured context to Desk AI.
 
-## V11.24 — 2026-09-22
+## V11.24 — 2026-10-09
 
 Error Log now hides only noisy external Market Intel source/API failures by default, with a one-click switch to show them; genuine Market Intel application errors remain visible. API Configuration moved from Admin configuration to the Admin Desk tools menu on desktop, tablet, and phone.
 
-## V11.23 — 2026-09-22
+## V11.23 — 2026-10-09
 
 Admin Settings now opens an **API Configuration** control-center window. It audits the live backend source for external providers and exact routes, groups each endpoint by module/purpose/code reference, and records safe outbound HTTP telemetry from this version forward. It supports provider/module views, search, filters, drill-down, and handoff to Error Log. ADR page and ADR right panel now share one short-lived client snapshot instead of leaving the second view loading. Admin can also set opacity for the Overnight, Market Intel, and Indicative Price floating panels independently.
 
-## V11.22 — 2026-09-22
+## V11.22 — 2026-10-09
 
 Ordinary phone alerts now use a single bottom tray above navigation, leaving the OI desk visible; the Huge OI Shift dialog remains in place with a subtle phone translucency. Admin can set desktop ordinary-alert opacity. The S/L glow threshold now persists correctly and accepts 0.01%–5%; glow shapes remain stable while live OI/spot updates arrive. OI Change no longer transitions its full container on each pull, and ADRs are available in the desktop right-panel picker.
 
-## V11.21 — 2026-09-22
+## V11.21 — 2026-10-09
 
 The S/L chart aura now takes a calm eight-second rise-and-fade cycle. Positions status no longer uses boxed badges: **Too close** is clean red text and **OK** clean green text, with enough column room to stay on one line.
 
-## V11.20 — 2026-09-22
+## V11.20 — 2026-10-09
 
 The desk now uses a more restrained layered depth across OI Change, Positions, Straddle, Market Intelligence and the Events tiles, while keeping the existing palette. OI Change restores its selected-window red/green wash under that depth. Chart S/L marks have a slow, filled back-origin aura and the Admin-only **S / L glow distance from spot (%)** setting controls which strikes receive it. Phone tabs keep their original selected-pill shape. Market Intel now recalibrates stored headlines to India-index desk grades on refresh, including retained index-constituent relevance.
 
-## V11.19 — 2026-09-22
+## V11.19 — 2026-10-09
 
 Admin Market timing now labels the near-ATM position glow markers: red `S` for short and blue `L` for long. Desk panels and interactive Positions / Market Intelligence surfaces have a more visible layered depth treatment, without changing the color palette.
 
-## V11.18 — 2026-09-22
+## V11.18 — 2026-10-09
 
 Position contract lines are compact: expiry is no longer repeated in the symbol, and the metadata shows bold, dark `Qty` plus a short date. Near-ATM chart rings are smaller and can now stop at the configured Market close or stay visible after it. Positions and Market Intelligence use restrained surface depth without changing the desk palette. Market Intelligence now shows articles freshly discovered today even when their source publication timestamp is from the prior day.
 
-## V11.17 — 2026-09-22
+## V11.17 — 2026-10-09
 
 OI Change and Open Interest now use blue **L** (Long) and red **S** (Short) marks. A mark pulses in its own colour while its strike is within 1% of ATM. The Positions blotter keeps product, quantity, and API-backed expiry below the contract symbol, removes redundant Product/Qty columns, and adds P&L change %. On phones, the Error log table scrolls horizontally so no fields are clipped.
 
-## V11.16 — 2026-09-18
+## V11.16 — 2026-10-08
 
 OI B/S badges sit on the centre of each candle and move with the bars (zoom and timeframe). Hover is on the badge: green P&L if profit, red if loss.
 
-## V11.15 — 2026-09-18
+## V11.15 — 2026-10-08
 
 Open option B/S marks sit on the matching OI Change / Open Interest candles for the expiry you have open (including next week / next month). Tightening ATM ±N hides marks with those strikes; widening brings them back. Hover (or tap on phone) shows lots and running P&L.
 
-## V11.14 — 2026-09-18
+## V11.14 — 2026-10-08
 
 OI Change and Open Interest charts mark open option legs: blue **B** (bought) and red **S** (sold) sit on the matching strike bar and move with it. Shown from the live Positions book when Kite is connected (admin, or guests if Positions is public). Closed legs drop off.
 
-## V11.13 — 2026-09-18
+## V11.13 — 2026-10-08
 
 Journal booked P&L is the 15:46 IST print, written to Mongo and frozen. After that the next session is a new day (no leftover rewrite). MCX desks still wait for commodity close + 5 min.
 
-## V11.12 — 2026-09-18
+## V11.12 — 2026-10-08
 
 Trade journal on desktop uses nearly the full viewport so the month grid is not clipped. The background journal snapshot keeps writing after OI hours (15:40) and after EOD lock, so booked P&L is stored even when leftover hedges print later. An open-only 0-booked book is not frozen as EOD. Error log is taller.
 
-## V11.11 — 2026-09-18
+## V11.11 — 2026-10-08
 
 Unchecking a tracked index only stops polling; Index-management-enabled names stay in Admin alerts, straddle ticks, and chart-signal lot fields. Kite lot size is stored on instrument sync / Enable. Error log is a bit narrower with wrapping, shows stored range, and can purge from the oldest day or flush all. ADR session clock follows listing hours, so a last print after the US close stays red.
 
-## V11.10 — 2026-09-18
+## V11.10 — 2026-10-08
 
 Error log fills the viewport and wraps messages so the table does not need a horizontal scrollbar. Market Intel retention and min-history accept 0 (cleanup can wipe stored news). Enabling Gold turns the MCX desk on, uses Kite name GOLD (not GOLDM) and a 200-pt strike step, and the board picks up the name without a full reload. FINNIFTY / MIDCPNIFTY keep their own header and sidebar colours. Admin alerts, data collection, and chart-signal lots only list Index-management-enabled names. Header index tiles switch the desk on click.
 
-## V11.09 — 2026-09-17
+## V11.09 — 2026-10-07
 
 Phone dashboard keeps page tabs while scrolling so you can scroll back up. NIFTY/SENSEX mobile tiles show IEP in-tile. Market Intel popup is a fixed height. Events page ticks are admin-configurable again; the four info tiles stay on. News below impact 50 is not stored; same-story duplicates are dropped; heavy index constituents boost ingest. Tata Motors ADR quotes TATAY (OTC). Straddle history prefetches in the background.
 
-## V11.08 — 2026-09-17
+## V11.08 — 2026-10-07
 
 Market Intel timeouts no longer pretend to be a Kite dump; GET `/market-intel` filters Mongo to the selected IST day so the feed can return before the client aborts. Events (holidays, economic calendar, index impact) stay public even when Index Risk is unticked. ADR quotes follow Twelve Data Basic 8 (8 credits/min, one symbol per call, 7.5s spacing, 90s backoff on 429) and keep the last good prints.
 
-## V11.07 — 2026-09-17
+## V11.07 — 2026-10-07
 
 Reload no longer flashes every dashboard tab before `/config` — guests only see enabled pages, home is OI Change. Phone ADRs: quotes first (Last, Change, Chg. %), coverage tiles behind an arrow, tap a name for the full sheet.
 
-## V11.06 — 2026-09-17
+## V11.06 — 2026-10-07
 
 CAS IEP UI hides when Kite settles (cash close 15:30 IST, or when Quote sends 0). Sidebar and popup show IEP change % vs previous close. ATM stays on LTP during the auction and snaps to the IEP strike after settle. ADRs use SVG USA/Germany flags (not “US” letters) and a nameless last-column clock with Market open / Market closed hover.
 
-## V11.05 — 2026-09-17
+## V11.05 — 2026-10-07
 
 ADRs: Last updated column (timestamp only), listing-country flags, Market Status text kept plus a red/green session clock. German (XETRA/FRA) Indian names are allowed and polled in Frankfurt hours. Indicative price stays on sparse WS ticks; sidebar label is Indicative price with a bold print. CAS dock popup shows NIFTY 50 + SENSEX from 15:19 IST through IEP end; Admin dropdown toggles it.
 
-## V11.04 — 2026-09-17
+## V11.04 — 2026-10-07
 
 ADRs page imports `formatIstStamp` (and `formatAdrCell` / `ADR_FILTERS`) from `@/lib/adr`.
 
-## V11.03 — 2026-09-17
+## V11.03 — 2026-10-07
 
 ADR page imports `ADR_COLUMNS`. Market Intel JSX parses. Live-strip quotes: one space name–price–%, wider gap between names, slower marquee.
 
-## V11.02 — 2026-09-17
+## V11.02 — 2026-10-07
 
 Live strip no longer crashes (`useEffect` import). Index LTP on the existing spot WebSocket ticks every 1s in session; quote width is fixed so the marquee does not jump. Admin dialogs only scroll vertically; close X is square-aligned. ADR universe actions are icons. Market Intel keeps the last feed on screen while the next date loads and caches so leaving for Positions and returning is instant.
 
-## V11.01 — 2026-09-17
+## V11.01 — 2026-10-07
 
 Admin can tick ADRs on Public/Admin dashboard pages (`adrs` is an allowed page key). Journal is a fixed desktop size; LIVE + Next Pull stay left while quotes marquee. Admin configuration is tiles. IEP preview-now, radar book tape, Positions column drag.
 
-## V11.00 — 2026-09-17
+## V11.00 — 2026-10-07
 
 Indian ADR desk tab: Twelve Data quotes (USD) for a seeded Indian ADR universe, admin-configurable. Backend-only polling (5m during the NYSE session, one 09:15 IST refresh). Column picker is a per-user preference. Large ADR / banking moves feed Market Intelligence and the existing Alerts list, deduped per session. API key is Fernet-vaulted and never returned to the browser.
 
@@ -2228,7 +2232,7 @@ Quiet the false Bank Nifty toast, keep booked profit still, and use the pulse ma
 - Profit booked today no longer moves with live LTP (closed cash only)
 - Kite Positions uses the pulse mark; home-screen icon is the same pulse, sharper, with a very thin white rim
 - GET `/config` and the OI poller no longer wait on Mongo; a stuck DB cannot freeze every `/api/*` call
-- First OI `/change` is one lookback (20s budget); 1/3/5 windows fill 2.5s later so the rest of the desk is not queued behind it
+- First OI fetch paints the open index before the other two
 
 ## V7.01 — 2026-08-18
 
@@ -2417,11 +2421,7 @@ Stop last-session OI toasts when NSE is closed; keep info tiles and tabs stable.
 Keep the desk as it was; only Index-management dump stays off auto-preload.
 
 - Info tiles and desktop right panel default on again. VIX/GIFT, tickers, and alerts return shortly after first paint
-- Open-index OI, chip-switch OI, FII/DII/impact on tile open, Positions-on-tab stay
-- `/expiries` and tracker start no longer call `kite.instruments()`. Search/Sync in Index management still loads names when you ask
-
-## V6.27 — 2026-08-15
-
+- Open-index OI, chip-switch OI, FII/DII/impact on tile open,
 Stop kicking users out when the origin is slow; slim the first JS load.
 
 - Cloudflare 520/524/timeout on `/auth/state` no longer treats you as logged out. Session tokens stay; Retry if the desk is busy
