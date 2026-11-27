@@ -15,6 +15,16 @@ def test_classifies_only_known_external_providers():
     assert classified["provider"] == "Broker API"
     assert classified["host"] == "Broker API"
     assert classify_external_url("https://striklenz.com/api/oi/NIFTY") is None
+    assert classify_external_url("https://www.nseindia.in/api/holiday-master?type=trading")["provider_id"] == "nse-india"
+
+
+def test_nse_holiday_download_is_in_external_api_monitoring():
+    holiday_rows = [row for row in _source_rows() if row["module"] == "NSE Holidays"]
+    assert {row["endpoint"] for row in holiday_rows} >= {
+        "/resources/exchange-communication-holidays",
+        "/api/holiday-year-list",
+        "/api/holiday-master",
+    }
 
 
 def test_registry_is_source_derived_and_contains_live_integrations():

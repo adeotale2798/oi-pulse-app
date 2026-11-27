@@ -35,6 +35,11 @@ parallel checklist.
   freshness/order, broker-book mapping, or polling semantics.
 - [ ] Preserve existing route paths, response keys, auth ownership, test ids,
   and guest/admin boundaries.
+- [ ] Check whether the change adds or changes an external API/provider. If so,
+  verify the host and endpoint are represented in `backend/external_api_registry.py`
+  (including source-discovery hints for the module), and add/update a registry
+  test so Admin API monitoring can report it. Do not mark an unmonitored
+  provider integration complete.
 
 ## 3. Code comments and change explanations
 
