@@ -8415,6 +8415,31 @@ async def upload_holidays(
     }
 
 
+@api_router.post("/admin/upload/holidays/refresh")
+async def refresh_holidays_from_nse(_admin: bool = Depends(require_admin)):
+    """Admin-only fetch of NSE's latest published Equity holiday year."""
+    import httpx
+    import holiday_calendar as hcal
+
+    try:
+        rows, year = await hcal.fetch_nse_holiday_rows()
+        result = await hcal.save_fetched_holidays(db, rows, year)
+    except ValueError as exc:
+        logger.warning("NSE holiday data validation failed: %s", exc)
+        raise HTTPException(502, "NSE holiday data could not be validated; saved holidays were kept.") from exc
+    except httpx.HTTPError as exc:
+        logger.warning("NSE holiday download failed: %s", exc)
+        raise HTTPException(502, "Could not refresh holidays from NSE; saved holidays were kept.") from exc
+    return {
+        "ok": True,
+        "rows_saved": result["rows_saved"],
+        "row_count": result["row_count"],
+        "uploaded_at": result["uploaded_at"],
+        "source_filename": result["source_filename"],
+        "refreshed_year": year,
+    }
+
+
 @api_router.get("/holidays")
 async def get_holidays(request: Request):
     """NSE holiday circular: uploaded rows when present, else empty (UI uses built-in)."""

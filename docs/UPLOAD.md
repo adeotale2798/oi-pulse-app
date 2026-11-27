@@ -26,6 +26,7 @@ APIs:
 - `POST /api/admin/upload/events` — form field: `file`
 - `POST /api/admin/upload/events/refresh` — Admin-only immediate NSE CSV refresh; no file required
 - `POST /api/admin/upload/holidays` — form field: `file` (NSE trading-holiday circular)
+- `POST /api/admin/upload/holidays/refresh` — Admin-only latest published NSE Equity holiday year refresh
 - `GET /api/holidays` — `{ source: "upload"|"builtin", holidays: [...] }`
 - `GET /api/constituents/{index}` — read back
 - `GET /api/events/{index}` — joined events for constituents of that index
@@ -169,6 +170,19 @@ whose constituent weight exceeds 5%; other event tiles stay neutral.
 
 `POST /api/admin/upload/holidays` stores the file in Mongo `nse_holidays`. **Years present in the file replace that year’s built-in dates**; other years keep the shipped 2025–2026 circular. Polling hours (`market_hours`) and the Next Holiday tile both use the merged list.
 
+Admin → Upload → **NSE holiday circular** also has **Fetch latest holidays from
+NSE**. It warms a session on the official NSE holiday page, reads NSE's
+published holiday-year list, then fetches the latest available year from
+`/api/holiday-master?type=trading&year=…` for the Equities (`CM`) segment. The
+complete response is validated before saving. Only the fetched year is
+replaced; existing rows for other years remain in Mongo. NSE's endpoint does
+not publish Muhurat session hours, so a recognized Laxmi Pujan row uses the
+app's existing 13:30–14:45 default; upload the official circular manually if
+NSE publishes different hours. If the year-list endpoint is unavailable or
+returns unexpected data, the saved calendar remains unchanged and manual
+CSV/XLSX upload remains available. The response is source-discovered in Admin
+API monitoring as **NSE India / NSE Holidays**.
+
 Until a file is uploaded, Next Holiday / market-closed days still come from the built-in list in `frontend/src/lib/holidays.js` and `backend/market_hours.py`.
 
 This is **not** the same as:
@@ -210,7 +224,7 @@ Typical source: NSE → Resources → Exchange communication → Holidays.
 
 `GET /api/upload/meta` is admin-only and returns `age_days`, `stale_after_days`, and `stale` per key. These reminders and the Index Risk join-coverage diagnostics are Admin-only; subscribers do not see unmatched-row names or stale-data warnings.
 
-When a category is stale, Admin can select it in **Admin → Upload** and choose **Reuse current data** if the already-stored data is still valid. This records an Admin confirmation time for that category only; it does not change or re-upload any rows. Each category can be confirmed independently. Confirming an old event calendar does not change its event dates, so upload a current calendar when its dates need updating. Upload timestamps remain the original upload time; freshness age is measured from the later confirmation.
+When a category is stale, Admin can select it in **Admin → Upload** and choose **Reuse current data** if the already-stored data is still valid. Constituents specifically offer **Use existing constituents until next upload**: this only confirms freshness and the existing constituents remain active until a successful replacement upload. Confirmation does not change or re-upload any rows. Each category can be confirmed independently. Confirming an old event calendar does not change its event dates, so upload a current calendar when its dates need updating. Upload timestamps remain the original upload time; freshness age is measured from the later confirmation.
 
 ## Admin UI tips
 

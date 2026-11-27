@@ -161,6 +161,103 @@ async def save_holidays(db, rows: List[Dict[str, Any]], source_filename: str = "
     return {"ok": True, "rows_saved": len(rows), "uploaded_at": uploaded_at}
 
 
+async def fetch_nse_holiday_rows() -> Tuple[List[Dict[str, Any]], str]:
+    """Fetch NSE's latest published Equity trading-holiday year and validate it.
+
+    NSE publishes a year list separately from the holiday endpoint. Selecting
+    its latest published year avoids guessing a future URL before NSE releases it.
+    """
+    import httpx
+
+    page_url = "https://www.nseindia.com/resources/exchange-communication-holidays"
+    headers = {
+        "Accept": "application/json,text/plain,*/*",
+        "Referer": page_url,
+        "User-Agent": "Mozilla/5.0 (compatible; StrikLenz/1.0)",
+    }
+    async with httpx.AsyncClient(timeout=20.0, headers=headers, follow_redirects=True) as client:
+        page = await client.get(page_url)
+        page.raise_for_status()
+        years_response = await client.get("https://www.nseindia.com/api/holiday-year-list")
+        years_response.raise_for_status()
+        years_payload = years_response.json()
+        if not isinstance(years_payload, dict) or not isinstance(years_payload.get("year"), list):
+            raise ValueError("NSE holiday year-list response had an unexpected format.")
+        years = [str(value) for value in years_payload["year"]]
+        valid_years = [value for value in years if len(value) == 4 and value.isdigit()]
+        if not valid_years:
+            raise ValueError("NSE did not provide a valid published holiday year.")
+        latest_year = max(valid_years)
+        response = await client.get(
+            "https://www.nseindia.com/api/holiday-master",
+            params={"type": "trading", "year": latest_year},
+        )
+        response.raise_for_status()
+
+    payload = response.json()
+    source_rows = payload.get("CM") if isinstance(payload, dict) else None
+    if not isinstance(source_rows, list) or not source_rows or len(source_rows) > 100:
+        raise ValueError("NSE Equity holiday response was empty or had an unexpected format.")
+
+    rows: List[Dict[str, Any]] = []
+    seen = set()
+    for item in source_rows:
+        if not isinstance(item, dict):
+            raise ValueError("NSE Equity holiday response contains an invalid row.")
+        hol_date = parse_event_date(item.get("tradingDate"))
+        name = str(item.get("description") or "").strip()
+        if not hol_date or str(hol_date.year) != latest_year or not name:
+            raise ValueError("NSE Equity holiday response contains an invalid date or name.")
+        iso = hol_date.isoformat()
+        if iso in seen:
+            raise ValueError(f"NSE Equity holiday response contains duplicate date {iso}.")
+        seen.add(iso)
+        is_muhurat = "laxmi pujan" in name.casefold()
+        rows.append({
+            "id": str(uuid.uuid4()),
+            "date": iso,
+            "name": name,
+            # NSE's holiday endpoint does not expose session hours; preserve the
+            # app's established Muhurat defaults and let admins correct by upload.
+            "session": "muhurat" if is_muhurat else None,
+            "open": "13:30" if is_muhurat else None,
+            "close": "14:45" if is_muhurat else None,
+            "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        })
+    rows.sort(key=lambda row: row["date"])
+    return rows, latest_year
+
+
+async def save_fetched_holidays(db, rows: List[Dict[str, Any]], year: str) -> Dict[str, Any]:
+    """Replace only the fetched year, retaining manually uploaded other years."""
+    if not rows or any(str(row.get("date", ""))[:4] != year for row in rows):
+        raise ValueError("Fetched holiday rows do not match the published year.")
+    existing = await fetch_holiday_rows(db)
+    merged = [row for row in existing if str(row.get("date", ""))[:4] != year]
+    merged.extend(rows)
+    merged.sort(key=lambda row: row["date"])
+    uploaded_at = datetime.now(timezone.utc).isoformat()
+    source_filename = f"NSE Download: Equity trading holidays ({year})"
+    # Validate upstream data fully before replacing storage; years outside the
+    # refresh remain active so a new annual circular cannot erase older uploads.
+    await db.nse_holidays.delete_many({})
+    if merged:
+        await db.nse_holidays.insert_many(merged)
+    await db.settings.update_one(
+        {"_id": META_ID},
+        {"$set": {
+            "uploaded_at": uploaded_at,
+            "confirmed_at": uploaded_at,
+            "source_filename": source_filename,
+            "row_count": len(merged),
+            "refreshed_year": year,
+        }},
+        upsert=True,
+    )
+    apply_uploaded_holidays(merged)
+    return {"ok": True, "rows_saved": len(rows), "row_count": len(merged), "uploaded_at": uploaded_at, "source_filename": source_filename}
+
+
 async def fetch_holiday_rows(db) -> List[Dict[str, Any]]:
     docs = await db.nse_holidays.find({}, {"_id": 0}).sort("date", 1).to_list(length=500)
     return docs or []

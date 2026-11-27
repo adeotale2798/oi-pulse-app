@@ -106,6 +106,7 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
   const [uploadMeta, setUploadMeta] = useState(null);
   const [reusing, setReusing] = useState(false);
   const [refreshingEvents, setRefreshingEvents] = useState(false);
+  const [refreshingHolidays, setRefreshingHolidays] = useState(false);
   const [refreshError, setRefreshError] = useState("");
 
   const reset = () => {
@@ -203,6 +204,42 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
       toast.error(message);
     } finally {
       setRefreshingEvents(false);
+    }
+  };
+
+  const refreshHolidaysFromNse = async () => {
+    setRefreshingHolidays(true);
+    setErrors([]);
+    setSuccess(null);
+    setRefreshError("");
+    try {
+      const { data } = await api.post("/admin/upload/holidays/refresh");
+      const uploadedAt = data.uploaded_at || new Date().toISOString();
+      const sourceFilename = data.source_filename || `NSE Download: Equity trading holidays (${data.refreshed_year || "latest"})`;
+      setSuccess({
+        label: selected.label,
+        rows: data.rows_saved,
+        filename: sourceFilename,
+        uploadedAt,
+      });
+      setUploadMeta((current) => ({
+        ...current,
+        holidays: {
+          ...current?.holidays,
+          uploaded_at: uploadedAt,
+          confirmed_at: uploadedAt,
+          row_count: data.row_count ?? data.rows_saved,
+          source_filename: sourceFilename,
+        },
+      }));
+      toast.success(`${selected.label} updated from NSE for ${data.refreshed_year} — ${data.rows_saved} dates saved.`);
+      if (typeof onUploaded === "function") onUploaded("holidays", data);
+    } catch (error) {
+      const message = error?.response?.data?.detail || error?.message || "Could not fetch holidays from NSE.";
+      setRefreshError(message);
+      toast.error(message);
+    } finally {
+      setRefreshingHolidays(false);
     }
   };
 
@@ -324,7 +361,7 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
               data-testid="upload-type"
               value={uploadType}
               onChange={(e) => handleChange(e.target.value)}
-              disabled={busy || reusing || refreshingEvents}
+              disabled={busy || reusing || refreshingEvents || refreshingHolidays}
               className="mt-1 w-full text-sm border border-slate-300 dark:border-slate-700 dark:bg-slate-800 rounded-md px-2 py-2"
             >
               {UPLOAD_TYPES.map((t) => (
@@ -343,10 +380,17 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
                 variant="outline"
                 className="mt-2 w-full rounded-sm"
                 onClick={reuseExisting}
-                disabled={busy || reusing || refreshingEvents}
+                disabled={busy || reusing || refreshingEvents || refreshingHolidays}
               >
-                {reusing ? "Confirming…" : "Reuse current data"}
+                {reusing ? "Confirming…" : ["nifty50", "banknifty", "sensex"].includes(uploadType)
+                  ? "Use existing constituents until next upload"
+                  : "Reuse current data"}
               </Button>
+            )}
+            {confirmedDate && ["nifty50", "banknifty", "sensex"].includes(uploadType) && (
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Existing constituents stay active until a new file is uploaded; the confirmation only silences the freshness reminder.
+              </p>
             )}
           </div>
 
@@ -392,7 +436,7 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
                 variant="outline"
                 className="w-full justify-center"
                 onClick={refreshEventsFromNse}
-                disabled={busy || reusing || refreshingEvents}
+                disabled={busy || reusing || refreshingEvents || refreshingHolidays}
               >
                 <RefreshCw className={`h-4 w-4 ${refreshingEvents ? "animate-spin" : ""}`} />
                 {refreshingEvents ? "Fetching latest events from NSE…" : "Fetch latest events from NSE"}
@@ -410,6 +454,44 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
               {!refreshError && (
                 <p className="text-[10px] text-slate-500 dark:text-slate-400">
                   If NSE is unavailable, download its CSV above and upload it manually below.
+                </p>
+              )}
+            </div>
+          )}
+
+          {uploadType === "holidays" && (
+            <div className="space-y-2">
+              <div
+                data-testid="nse-holiday-refresh-status"
+                className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
+              >
+                <div className="font-semibold text-slate-700 dark:text-slate-200">
+                  Last successful calendar update: {formatLastUpdated(typeMeta.uploaded_at)}
+                </div>
+                {typeMeta.row_count != null && (
+                  <div>{typeMeta.row_count} holiday rows · source: {typeMeta.source_filename || "manual upload"}</div>
+                )}
+              </div>
+              <Button
+                type="button"
+                data-testid="upload-refresh-holidays"
+                variant="outline"
+                className="w-full justify-center"
+                onClick={refreshHolidaysFromNse}
+                disabled={busy || reusing || refreshingEvents || refreshingHolidays}
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshingHolidays ? "animate-spin" : ""}`} />
+                {refreshingHolidays ? "Fetching latest holidays from NSE…" : "Fetch latest holidays from NSE"}
+              </Button>
+              {refreshError && (
+                <div role="alert" data-testid="nse-holiday-refresh-error" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+                  <span className="font-semibold">NSE fetch failed.</span> Saved holidays were not changed. Download the circular above and upload it manually below.
+                  <span className="block mt-0.5">{refreshError}</span>
+                </div>
+              )}
+              {!refreshError && (
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Fetches the latest holiday year published by NSE and preserves saved rows for other years. If NSE has not published the next year yet, the latest available year is used.
                 </p>
               )}
             </div>
@@ -433,7 +515,7 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
               type="file"
               accept=".csv,.xlsx,.xls"
               onChange={handleFile}
-              disabled={busy || reusing || refreshingEvents}
+              disabled={busy || reusing || refreshingEvents || refreshingHolidays}
               className="mt-1 block w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-slate-100 file:text-slate-700 dark:file:bg-slate-700 dark:file:text-slate-100 hover:file:bg-slate-200"
             />
             {file && (
@@ -493,7 +575,7 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
             variant="outline"
             className="rounded-sm"
             onClick={() => onOpenChange(false)}
-            disabled={busy || reusing || refreshingEvents}
+            disabled={busy || reusing || refreshingEvents || refreshingHolidays}
           >
             Close
           </Button>
@@ -501,7 +583,7 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
             data-testid="upload-save"
             className="rounded-sm bg-emerald-600 hover:bg-emerald-700 text-white"
             onClick={submit}
-            disabled={busy || reusing || refreshingEvents || !file}
+            disabled={busy || reusing || refreshingEvents || refreshingHolidays || !file}
           >
             <UploadCloud className="w-4 h-4 mr-1.5" />
             {busy ? "Uploading…" : "Save"}

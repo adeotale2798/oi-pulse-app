@@ -1,37 +1,10 @@
 # Changelog
 
+## V24.53 — 2026-11-27
+
+Admin Upload now keeps confirmed Nifty 50, Bank Nifty, and Sensex constituents active until a successful replacement upload. NSE holidays gain a one-click refresh from the official NSE API with full validation, year-scoped replacement, manual CSV/XLSX fallback, and API-monitor registry coverage.
+
 ## V24.52 — 2026-11-25
-
-Overnight Hold now reads the latest stored session OI after polling closes, so
-the current session can still inform the overnight risk check. This read does
-not restart polling or request new Kite data.
-
-## V24.51 — 2026-11-25
-
-Compact the OI Change chart controls on phones with tighter row spacing,
-smaller labels, and a shorter GEX button. Desktop sizing and chart behavior are
-unchanged.
-
-## V24.50 — 2026-11-25
-
-Make the Admin Error log more reliable and easier to recover: index the
-newest-first listing, avoid duplicate source-filter loads, allow the standard
-request timeout, and show clear loading, connection, and retry states.
-
-## V24.49 — 2026-11-25
-
-Simplify the account-level Auto RM and Kill Switch settings dialogs. Technical
-status is collapsed by default, section links are lighter, and settings
-headings no longer use numbered steps. All controls and execution safety gates
-are unchanged.
-
-## V24.48 — 2026-11-25
-
-Improve the overnight carry panel readability: its opacity setting now affects
-only the background, and long AI guidance scrolls with the panel instead of
-creating a second nested scrollbar.
-
-## V24.47 — 2026-11-25
 
 Remove the ATM/PCR/strike-count summary from the OI Change chart header. Restore
 the alert bell and percentage below the header and the last-pulled timestamp
@@ -361,13 +334,13 @@ upcoming records before recent history. Show the actual strike-row count for
 the selected OI Change window to expose when the current snapshot is narrower
 than the selected range.
 
-## V23.07 — 2026-11-23
+## V23.07 — 2026-10-30
 
 Use red for weekends, indigo for NSE holidays, and sky blue for special
 sessions. Color economic calendar items by their criticality: critical red,
 high orange, medium amber, and low slate.
 
-## V23.06 — 2026-11-23
+## V23.06 — 2026-10-30
 
 Make the Events and Index Risk shortcuts restore user-hidden dashboard pages
 before navigating, and report when a page is unavailable instead of silently
@@ -375,18 +348,18 @@ ignoring the request. Distinguish weekends, NSE holidays, and economic events
 in the calendar, show multiple entries per date, and add a filterable directory
 of past and upcoming records.
 
-## V23.05 — 2026-11-23
+## V23.05 — 2026-10-30
 
 Publish current About-panel release notes through V23.05. Keep Error Log
 loading and failure states from appearing as an empty database, and make the
 monthly Events calendar scroll within the Dashboard viewport.
 
-## V23.04 — 2026-11-23
+## V23.04 — 2026-10-30
 
 Replace the stacked Admin Settings configuration, Terms, and feedback panels
 with top-level section buttons that show one section at a time.
 
-## V23.03 — 2026-11-23
+## V23.03 — 2026-10-30
 
 Render Market Intel article links as validated clickable links instead of raw
 HTML. Present StrikLenz Terms headings clearly without interpreting HTML.
@@ -394,7 +367,7 @@ Replace the separate Events lists with a navigable monthly calendar combining
 NSE holidays and economic events. Fetch up to 25 strikes on each side of ATM
 so the ±20/±25 chart filters contain the requested data.
 
-## V23.02 — 2026-11-23
+## V23.02 — 2026-10-30
 
 Persist all current Admin desk controls, and keep failed MongoDB settings writes
 from appearing applied in memory. Report unavailable persistence explicitly for
@@ -402,14 +375,14 @@ Global Markets configuration. Improve feedback with category cards, accessible
 star ratings, and account-email prefill while keeping ratings private. Add
 page-specific canonical/social metadata for legal pages and crawl guidance.
 
-## V23.01 — 2026-11-23
+## V23.01 — 2026-10-30
 
 Prevent the Admin carry brief from describing an overnight hold as sized when
 session OI is missing or incomplete for enabled indices. Improve dashboard
 overflow-tab and panel accessibility, including active-page semantics in More,
 and keep the local-development bypass warning clear of the mobile navigation.
 
-## V23.00 — 2026-11-23
+## V23.00 — 2026-10-30
 
 Make Terms revisions Admin-editable and persist each authenticated user's
 acceptance; first-time users must accept once, while returning users receive
@@ -422,7 +395,7 @@ the Admin onboarding guide and weekday-focused "Rule-Based Read" presentation.
 Refine the Terms acceptance dialog with clearer hierarchy, a more prominent
 shield icon, and responsive reading and consent controls.
 
-## V22.04 — 2026-11-23
+## V22.04 — 2026-10-30
 
 Add a role-aware, dismissible getting-started guide to the live desk. It explains
 the shared publisher OI feed versus caller-owned broker books, offers only
@@ -430,7 +403,7 @@ role-authorized setup actions, and persists dismissal separately by role. On
 medium-width desktop viewports, the secondary panel now starts closed unless
 the user has an explicit saved preference, keeping the primary desk usable.
 
-## V22.03 — 2026-11-23
+## V22.03 — 2026-10-30
 
 Add a mandatory Welcome to StrikLenz Terms & Disclaimer gate after member,
 Google, or guest authentication and before the desk renders. The modal restates
@@ -439,7 +412,7 @@ checkbox, provides a full Terms link, and permits only an authenticated
 sign-out on decline. Acceptance is revision-stamped in browser storage, while
 the existing legal pages now show their current V22.03 publication date.
 
-## V22.02 — 2026-11-09
+## V22.02 — 2026-10-09
 
 Keep the existing left-side StrikLenz market visual and restyle the right-side
 Login/Sign Up panel as a compact, responsive light account card based on the
@@ -447,13 +420,13 @@ supplied reference. Preserve Google and email options, and clarify benefits and
 terms. The home navigation uses a distinct Login action beside Create account
 on desktop and mobile.
 
-## V22.01 — 2026-11-09
+## V22.01 — 2026-10-09
 
 Make the public home navigation clearly offer separate **Sign in** and
 **Create account** actions on desktop and mobile. Signup copy now reflects the
 email/password and Google account options.
 
-## V22.00 — 2026-11-08
+## V22.00 — 2026-10-08
 
 Add email/password member registration and sign-in beside Google OAuth. Signup
 collects first and last name, email, password confirmation, and required Terms
@@ -464,7 +437,7 @@ email provider is configured, so new email accounts are active immediately and
 verification/password-reset emails are not available. Guest access and the
 public-feed-only sign-in preview remain separate and unchanged.
 
-## V21.08 — 2026-11-08
+## V21.08 — 2026-10-08
 
 Refresh the public sign-in experience with a responsive dark market-desk design
 and add a dedicated free-account entry at `/signup`. The page uses the existing
@@ -1481,11 +1454,7 @@ Added an opt-in, backend-enforced admin authentication bypass for loopback-only 
 
 ## V14.79 — 2026-09-29
 
-Limited Twelve Data usage by polling ADRs only during the US equity session at a minimum ten-minute cadence, removed the pre-US Indian-open refresh, and added the same ten-minute per-instrument gate to Global Markets Twelve Data requests. FMP remains opt-in per enabled instrument/provider assignment.
-
-## V14.78 — 2026-09-26
-
-Made the maintenance page fit phone viewports, reduced the robot and NIFTY chart sizes on mobile, compacted the maintenance actions, and removed the admin sign-in link.
+Limited Twelve Data usage by polling ADRs only during the
 
 ## V14.77 — 2026-09-25
 
