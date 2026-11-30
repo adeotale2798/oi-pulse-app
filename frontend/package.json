@@ -1,6 +1,6 @@
 {
   "name": "oi-pulse",
-  "version": "24.0.54",
+  "version": "24.0.58",
   "private": true,
   "dependencies": {
     "@hookform/resolvers": "5.0.1",

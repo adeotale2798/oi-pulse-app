@@ -44,6 +44,17 @@ const apiBaseUrl = String(API || "").replace(/\/+$/, "");
 const postbackUrl = `${apiBaseUrl || "/api"}/order-execution/kite-postback`;
 const postbackUsesLoopback = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/|$)/i.test(postbackUrl);
 const postbackUsesPublicHttps = /^https:\/\//i.test(postbackUrl) && !postbackUsesLoopback;
+const istDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function executionEventIstDate(value) {
+  const parsed = value ? new Date(value) : null;
+  return parsed && Number.isFinite(parsed.getTime()) ? istDateFormatter.format(parsed) : "";
+}
 
 function StatusBadge({ status }) {
   const tone = status === "ACTIVE" || status === "CONNECTED" || status === "HEALTHY"
@@ -159,6 +170,10 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
   const [activeFeature, setActiveFeature] = useState(null);
   const [draft, setDraft] = useState(null);
   const [events, setEvents] = useState([]);
+  const todayIst = istDateFormatter.format(new Date());
+  const currentDayEvents = events.filter(
+    (event) => executionEventIstDate(event.created_at) === todayIst,
+  );
   const [positions, setPositions] = useState([]);
   const [pendingSellOrders, setPendingSellOrders] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -1008,12 +1023,12 @@ export default function OrderExecutionControls({ stacked = false, adminView = fa
               )}
 
               <details id="order-execution-activity" className="scroll-mt-4 border-t border-slate-200 pt-3">
-                <summary className="cursor-pointer text-sm font-semibold text-slate-800">Recent activity</summary>
-                {events.length === 0 ? (
-                  <p className="py-2 text-xs text-slate-500">No activity recorded.</p>
+                <summary className="cursor-pointer text-sm font-semibold text-slate-800">Recent activity · today</summary>
+                {currentDayEvents.length === 0 ? (
+                  <p className="py-2 text-xs text-slate-500">No activity recorded for this IST day.</p>
                 ) : (
                   <ul className="max-h-40 space-y-2 overflow-auto py-2">
-                    {events.slice(0, 10).map((item, index) => (
+                    {currentDayEvents.slice(0, 10).map((item, index) => (
                       <li key={`${item.broker_order_id || item.event_type}-${item.created_at || index}`} className="flex flex-wrap justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
                         <span className="font-medium text-slate-700">{item.trading_symbol || item.event_type || item.status}</span>
                         <span className="text-slate-500">{item.status || item.order_status} · {eventTime(item.created_at)}</span>

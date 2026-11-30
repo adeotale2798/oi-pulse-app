@@ -68,6 +68,67 @@ describe("OrderExecutionControls", () => {
     expect(api.get).toHaveBeenCalledWith("/order-execution/status");
   });
 
+  it("shows only current IST-day records in Recent activity", async () => {
+    const killSettings = {
+      enabled: false,
+      mode: "monitor",
+      atm_exclusion_percentage: 0.5,
+      indices: { NIFTY: true, BANKNIFTY: true, SENSEX: true },
+      additional_indices: [],
+      order_types: ["MARKET"],
+      cancel_pending_buy_orders: true,
+      square_off_partially_filled_buys: true,
+      allowlisted_symbols: [],
+      allowlisted_tags: [],
+      session_restriction: { enabled: false, start: "09:15", end: "15:30" },
+    };
+    const todayEvent = {
+      event_type: "kill_switch_check",
+      status: "PASS",
+      trading_symbol: "TODAY-ORDER",
+      created_at: new Date().toISOString(),
+    };
+    const oldEvent = {
+      event_type: "kill_switch_check",
+      status: "FAILED",
+      trading_symbol: "YESTERDAY-ORDER",
+      created_at: "2020-01-01T04:00:00.000Z",
+    };
+    api.get.mockImplementation(async (path) => {
+      if (path === "/order-execution/status") return { data: {
+        kill_switch: {
+          available: true,
+          settings: killSettings,
+          status: "DISABLED",
+          broker: { connected: false, status: "DISCONNECTED" },
+        },
+        auto_rm: { available: false, settings: { enabled: false }, status: "DISABLED" },
+      } };
+      if (path === "/order-execution/kill-switch/history") {
+        return { data: { events: [todayEvent, oldEvent] } };
+      }
+      return { data: {} };
+    });
+
+    await act(async () => {
+      root.render(<OrderExecutionControls />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      container.querySelector('[data-testid="order-execution-open-kill_switch"]').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const recentActivity = document.querySelector("#order-execution-activity");
+    await act(async () => {
+      recentActivity.querySelector("summary").click();
+    });
+
+    expect(recentActivity.textContent).toContain("TODAY-ORDER");
+    expect(recentActivity.textContent).not.toContain("YESTERDAY-ORDER");
+    expect(recentActivity.textContent).toContain("Recent activity · today");
+  });
+
   it("shows an Admin retry when status fails instead of silently hiding all controls", async () => {
     api.get.mockRejectedValueOnce({
       response: { status: 503, data: { detail: "Order Execution settings are unavailable" } },

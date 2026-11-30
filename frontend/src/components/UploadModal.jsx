@@ -149,6 +149,10 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
     : null;
   const age = uploadAgeDays(freshnessAt);
   const stale = isUploadStale(uploadType, freshnessAt);
+  const isConstituentUpload = ["nifty50", "banknifty", "sensex"].includes(uploadType);
+  const hasExistingRows = Number(typeMeta.row_count) > 0;
+  // Constituents stay active until replaced, so Admin can confirm their freshness even before the reminder becomes stale.
+  const canReuseExisting = hasExistingRows && (stale || isConstituentUpload);
 
   const reuseExisting = async () => {
     setReusing(true);
@@ -373,23 +377,33 @@ export default function UploadModal({ open, onOpenChange, onUploaded }) {
                 Existing data confirmed on {confirmedDate}; original upload {lastDate || "date unavailable"}.
               </p>
             )}
-            {stale && typeMeta.row_count > 0 && (
-              <Button
-                type="button"
-                data-testid="upload-reuse-current"
-                variant="outline"
-                className="mt-2 w-full rounded-sm"
-                onClick={reuseExisting}
-                disabled={busy || reusing || refreshingEvents || refreshingHolidays}
-              >
-                {reusing ? "Confirming…" : ["nifty50", "banknifty", "sensex"].includes(uploadType)
-                  ? "Use existing constituents until next upload"
-                  : "Reuse current data"}
-              </Button>
+            {canReuseExisting && (
+              <div className="mt-2 flex flex-col gap-2 rounded-md border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60 sm:flex-row sm:items-center sm:justify-between">
+                {isConstituentUpload && (
+                  <div data-testid="constituent-upload-summary" className="min-w-0 text-[11px] text-slate-600 dark:text-slate-300">
+                    <span className="font-semibold">{typeMeta.row_count} saved rows</span>
+                    <span className="block text-slate-500 dark:text-slate-400">
+                      Last uploaded {lastDate || "date unavailable"}
+                    </span>
+                  </div>
+                )}
+                <Button
+                  type="button"
+                  data-testid="upload-reuse-current"
+                  variant="outline"
+                  className="shrink-0 rounded-sm"
+                  onClick={reuseExisting}
+                  disabled={busy || reusing || refreshingEvents || refreshingHolidays}
+                >
+                  {reusing ? "Confirming…" : isConstituentUpload
+                    ? "Use existing constituents"
+                    : "Reuse current data"}
+                </Button>
+              </div>
             )}
-            {confirmedDate && ["nifty50", "banknifty", "sensex"].includes(uploadType) && (
+            {isConstituentUpload && hasExistingRows && (
               <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                Existing constituents stay active until a new file is uploaded; the confirmation only silences the freshness reminder.
+                Existing rows stay active. This confirms their freshness only; upload a file to replace them.
               </p>
             )}
           </div>

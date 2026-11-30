@@ -224,14 +224,14 @@ Typical source: NSE → Resources → Exchange communication → Holidays.
 
 `GET /api/upload/meta` is admin-only and returns `age_days`, `stale_after_days`, and `stale` per key. These reminders and the Index Risk join-coverage diagnostics are Admin-only; subscribers do not see unmatched-row names or stale-data warnings.
 
-When a category is stale, Admin can select it in **Admin → Upload** and choose **Reuse current data** if the already-stored data is still valid. Constituents specifically offer **Use existing constituents until next upload**: this only confirms freshness and the existing constituents remain active until a successful replacement upload. Confirmation does not change or re-upload any rows. Each category can be confirmed independently. Confirming an old event calendar does not change its event dates, so upload a current calendar when its dates need updating. Upload timestamps remain the original upload time; freshness age is measured from the later confirmation.
+When a category is stale, Admin can select it in **Admin → Upload** and choose **Reuse current data** if the already-stored data is still valid. For Nifty 50, Bank Nifty, and Sensex, **Use existing constituents** is available whenever rows are stored, even before the freshness reminder becomes stale. The action shows the saved row count and original upload date beside the button so Admin can identify the dataset being confirmed. It confirms freshness only; the existing rows remain active and are neither fetched nor changed. Events and holidays offer **Reuse current data** when stale. Each category can be confirmed independently. Confirming an old event calendar does not change its event dates, so upload a current calendar when its dates need updating. Upload timestamps remain the original upload time; freshness age is measured from the later confirmation.
 
 ## Admin UI tips
 
 1. Use **Admin → Upload** in the desktop header (or Tools on tablet/phone).
 2. Pick the upload type, open the source link if needed, choose the CSV/XLSX, then Save.
 3. If the modal lists row errors, fix the file and re-upload — old data stays until a clean file succeeds.
-4. If the current data is still valid when it becomes stale, select that category and click **Reuse current data**; otherwise upload a fresh file. This choice is independent for Nifty 50, Bank Nifty, Sensex, NSE events, and NSE holidays.
+4. For Nifty 50, Bank Nifty, or Sensex, click **Use existing constituents** whenever the stored rows are still valid; otherwise upload a fresh file. For stale NSE events or holidays, click **Reuse current data** only if the stored calendar is still valid. Each category is independent.
 5. After upload or confirmation, Index Risk shows **separate admin-only freshness stamps** for each category. The source upload timestamp remains unchanged when data is confirmed for reuse.
 
 ### Per-category upload meta (Mongo `settings`)

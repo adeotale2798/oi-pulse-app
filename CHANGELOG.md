@@ -1,5 +1,21 @@
 # Changelog
 
+## V24.58 — 2026-11-30
+
+Add GitHub Actions release checks for complete backend and frontend tests, lint, and production build. Make the OI lookback test independent of test start time, pin the execution-audit date test clock, and prevent fictional walkthrough alerts from using live sound or push delivery.
+
+## V24.57 — 2026-11-30
+
+Show the saved constituent row count and original upload date beside the existing-constituents confirmation button, so Admin can verify which dataset is being kept current.
+
+## V24.56 — 2026-11-30
+
+Admin Upload now offers **Use existing constituents** for Nifty 50, Bank Nifty, and Sensex whenever stored rows are available, not only after the freshness reminder becomes stale. Confirming only refreshes the freshness advisory; it does not fetch or modify constituent rows.
+
+## V24.55 — 2026-11-27
+
+Keep daily Auto RM and Kill Switch activity clear and easy to review. Dialog recent activity now shows only the current IST day; the Admin execution audit adds a date picker and loads only the records for the selected day. Daily audit summaries remain disposable, while existing broker-action and protection records stay retained for safety.
+
 ## V24.54 — 2026-11-27
 
 Keep the Events screen fixed while the monthly calendar and economic-events directory manage independent scroll regions. Past records remain accessible without moving or resizing the dashboard.
@@ -9,6 +25,37 @@ Keep the Events screen fixed while the monthly calendar and economic-events dire
 Admin Upload now keeps confirmed Nifty 50, Bank Nifty, and Sensex constituents active until a successful replacement upload. NSE holidays gain a one-click refresh from the official NSE API with full validation, year-scoped replacement, manual CSV/XLSX fallback, and API-monitor registry coverage.
 
 ## V24.52 — 2026-11-25
+
+Overnight Hold now reads the latest stored session OI after polling closes, so
+the current session can still inform the overnight risk check. This read does
+not restart polling or request new Kite data.
+
+## V24.51 — 2026-11-25
+
+Compact the OI Change chart controls on phones with tighter row spacing,
+smaller labels, and a shorter GEX button. Desktop sizing and chart behavior are
+unchanged.
+
+## V24.50 — 2026-11-25
+
+Make the Admin Error log more reliable and easier to recover: index the
+newest-first listing, avoid duplicate source-filter loads, allow the standard
+request timeout, and show clear loading, connection, and retry states.
+
+## V24.49 — 2026-11-25
+
+Simplify the account-level Auto RM and Kill Switch settings dialogs. Technical
+status is collapsed by default, section links are lighter, and settings
+headings no longer use numbered steps. All controls and execution safety gates
+are unchanged.
+
+## V24.48 — 2026-11-25
+
+Improve the overnight carry panel readability: its opacity setting now affects
+only the background, and long AI guidance scrolls with the panel instead of
+creating a second nested scrollbar.
+
+## V24.47 — 2026-11-25
 
 Remove the ATM/PCR/strike-count summary from the OI Change chart header. Restore
 the alert bell and percentage below the header and the last-pulled timestamp
@@ -1458,7 +1505,10 @@ Added an opt-in, backend-enforced admin authentication bypass for loopback-only 
 
 ## V14.79 — 2026-09-29
 
-Limited Twelve Data usage by polling ADRs only during the
+Limited Twelve Data usage by polling ADRs only during the US equity session at
+a minimum ten-minute cadence, removed the pre-US Indian-open refresh, and added
+the same ten-minute per-instrument gate to Global Markets Twelve Data requests.
+FMP remains opt-in per enabled instrument/provider assignment.
 
 ## V14.77 — 2026-09-25
 
