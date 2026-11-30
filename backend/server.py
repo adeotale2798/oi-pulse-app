@@ -12105,9 +12105,14 @@ async def _order_execution_history(request: Request, feature: str) -> dict:
     global_settings = await _load_order_execution_settings()
     if not feature_is_available(feature, identity["role"], global_settings):
         raise HTTPException(403, f"{feature.replace('_', ' ').title()} is not available")
+    day, start_utc, end_utc = _order_execution_audit_day_window()
     cursor = (
         db.order_execution_events.find(
-            {"owner_id": identity["owner_id"], "feature": feature},
+            {
+                "owner_id": identity["owner_id"],
+                "feature": feature,
+                "created_at": {"$gte": start_utc, "$lt": end_utc},
+            },
             {"_id": 0, "owner_id": 0, "event_key": 0},
         )
         .sort("created_at", -1)
@@ -12116,9 +12121,10 @@ async def _order_execution_history(request: Request, feature: str) -> dict:
     try:
         events = await cursor.to_list(length=100)
     except Exception as exc:
-        logger.exception("Could not load Order Execution history")
+        logger.exception("Could not load today's Order Execution history")
         raise HTTPException(503, "Execution history is unavailable") from exc
-    return {"events": events}
+    events = _normalize_order_execution_audit_datetimes(events)
+    return {"date": day, "timezone": "Asia/Kolkata", "events": events}
 
 
 @api_router.get("/order-execution/kill-switch/history")
@@ -12376,6 +12382,25 @@ def _order_execution_audit_day_window(
     )
 
 
+def _order_execution_audit_window_for_date(day_text: str) -> tuple[str, datetime, datetime]:
+    """Return the exclusive UTC bounds for one canonical YYYY-MM-DD IST date."""
+    try:
+        selected_day = datetime.strptime(day_text, "%Y-%m-%d").date()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("date must use YYYY-MM-DD") from exc
+    if selected_day.isoformat() != day_text:
+        raise ValueError("date must use YYYY-MM-DD")
+    start_ist = datetime(
+        selected_day.year, selected_day.month, selected_day.day, tzinfo=IST
+    )
+    end_ist = start_ist + timedelta(days=1)
+    return (
+        selected_day.isoformat(),
+        start_ist.astimezone(timezone.utc),
+        end_ist.astimezone(timezone.utc),
+    )
+
+
 def _normalize_order_execution_audit_datetimes(value):
     if isinstance(value, datetime):
         # Motor's default naive BSON datetimes are UTC; Kite timestamp strings remain untouched.
@@ -12432,12 +12457,24 @@ def _order_execution_audit_fields(row: dict, fields: tuple[str, ...]) -> dict:
 
 
 @api_router.get("/admin/order-execution/audit/today")
-async def admin_order_execution_audit_today(_admin: bool = Depends(require_admin)):
-    """Read existing execution records and today's Admin Kite order/trade snapshot."""
+async def admin_order_execution_audit_today(
+    date: Optional[str] = None,
+    _admin: bool = Depends(require_admin),
+):
+    """Read existing execution records for one selected IST day; default is today."""
     if db is None:
         raise HTTPException(503, "Database unavailable")
 
-    day, start_utc, end_utc = _order_execution_audit_day_window()
+    current_day = _order_execution_audit_day_window()[0]
+    if date:
+        try:
+            day, start_utc, end_utc = _order_execution_audit_window_for_date(date)
+        except ValueError as exc:
+            raise HTTPException(400, "date must use YYYY-MM-DD") from exc
+        if day > current_day:
+            raise HTTPException(400, "date cannot be in the future")
+    else:
+        day, start_utc, end_utc = _order_execution_audit_day_window()
     try:
         account_cursor = db.order_execution_accounts.find(
             {"user_id": "admin", "role": "admin"},
@@ -12535,8 +12572,13 @@ async def admin_order_execution_audit_today(_admin: bool = Depends(require_admin
         "orders": [],
         "trades": [],
     }
+    if day != current_day:
+        # Kite orderbook/trades are live current-day views; never use them to imply
+        # historical confirmation for records selected from an older IST day.
+        snapshot["orders_error"] = "Kite broker verification is available only for today's audit date."
+        snapshot["trades_error"] = snapshot["orders_error"]
     current_owner_id = str((current_account or {}).get("owner_id") or "")
-    if current_owner_id:
+    if current_owner_id and day == current_day:
         try:
             context = await _order_execution_account_context(current_owner_id)
         except Exception as exc:
@@ -12603,7 +12645,7 @@ async def admin_order_execution_audit_today(_admin: bool = Depends(require_admin
         elif not snapshot["orders_error"]:
             snapshot["orders_error"] = "Admin Kite is not connected; broker verification is unavailable."
             snapshot["trades_error"] = snapshot["orders_error"]
-    else:
+    elif not current_owner_id and day == current_day:
         snapshot["orders_error"] = "No Admin execution account is available for broker verification."
         snapshot["trades_error"] = snapshot["orders_error"]
 

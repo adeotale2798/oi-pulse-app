@@ -1,11 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Activity, AlertTriangle, ArrowLeft, CheckCircle2, Clock3, RefreshCw, ShieldCheck } from "lucide-react";
+import { Activity, AlertTriangle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Clock3, RefreshCw, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
 import { buildExecutionAuditRows } from "@/lib/orderExecutionAudit";
 import { Button } from "@/components/ui/button";
 
 const IST = "Asia/Kolkata";
+
+function todayIstDate(now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: IST,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+function shiftIstDate(dateText, amount) {
+  const [year, month, day] = String(dateText || "").split("-").map(Number);
+  if (!year || !month || !day) return dateText;
+  const shifted = new Date(Date.UTC(year, month - 1, day + amount));
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
+}
 
 function formatTime(value) {
   if (!value) return "—";
@@ -165,6 +181,13 @@ function AuditCard({ row }) {
   );
 }
 
+function selectAuditDate(setSelectedDate, setFilter, setSearchTerm, setData, dateText) {
+  setSelectedDate(dateText);
+  setFilter("all");
+  setSearchTerm("");
+  setData(null);
+}
+
 export default function AdminOrderExecutionAudit() {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
@@ -173,12 +196,14 @@ export default function AdminOrderExecutionAudit() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [filter, setFilter] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedDate, setSelectedDate] = useState(() => todayIstDate());
 
   const loadAudit = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       const { data: response } = await api.get("/admin/order-execution/audit/today", {
+        params: { date: selectedDate },
         timeout: 20_000,
       });
       setData(response);
@@ -196,31 +221,22 @@ export default function AdminOrderExecutionAudit() {
     } finally {
       setLoading(false);
     }
-  }, [navigate]);
+  }, [navigate, selectedDate]);
 
   useEffect(() => {
     loadAudit();
   }, [loadAudit, refreshKey]);
 
   useEffect(() => {
-    let active = true;
-    let timer;
-    const scheduleNextDayRefresh = () => {
-      timer = window.setTimeout(() => {
-        setData(null);
-        setFilter("all");
-        setSearchTerm("");
-        loadAudit().finally(() => {
-          if (active) scheduleNextDayRefresh();
-        });
-      }, millisecondsUntilNextIstMidnight());
-    };
-    scheduleNextDayRefresh();
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [loadAudit]);
+    const timer = window.setTimeout(() => {
+      // Move the default audit view to the new session date instead of leaving yesterday selected.
+      setSelectedDate(todayIstDate());
+      setData(null);
+      setFilter("all");
+      setSearchTerm("");
+    }, millisecondsUntilNextIstMidnight());
+    return () => window.clearTimeout(timer);
+  }, [selectedDate]);
 
   const rows = useMemo(() => buildExecutionAuditRows(data), [data]);
   const attentionCount = rows.filter(needsAttention).length;
@@ -273,15 +289,55 @@ export default function AdminOrderExecutionAudit() {
               </p>
             </div>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setRefreshKey((value) => value + 1)}
-            disabled={loading}
-          >
-            <RefreshCw className={loading ? "animate-spin" : ""} />
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            <span className="hidden text-xs font-semibold text-slate-600 sm:inline">Audit date</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              data-testid="execution-audit-prev-day"
+              aria-label="Previous audit day"
+              title="Previous audit day"
+              onClick={() => selectAuditDate(setSelectedDate, setFilter, setSearchTerm, setData, shiftIstDate(selectedDate, -1))}
+              disabled={loading}
+              className="h-9 w-9 shrink-0"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <input
+              type="date"
+              value={selectedDate}
+              max={todayIstDate()}
+              onChange={(event) => {
+                selectAuditDate(setSelectedDate, setFilter, setSearchTerm, setData, event.target.value);
+              }}
+              aria-label="Select execution audit date"
+              data-testid="execution-audit-date"
+              className="w-[9.5rem] rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-100"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              data-testid="execution-audit-next-day"
+              aria-label="Next audit day"
+              title="Next audit day"
+              onClick={() => selectAuditDate(setSelectedDate, setFilter, setSearchTerm, setData, shiftIstDate(selectedDate, 1))}
+              disabled={loading || selectedDate >= todayIstDate()}
+              className="h-9 w-9 shrink-0"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setRefreshKey((value) => value + 1)}
+              disabled={loading}
+            >
+              <RefreshCw className={loading ? "animate-spin" : ""} />
+              Refresh
+            </Button>
+          </div>
         </header>
 
         <section className="mb-4 flex items-start gap-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
@@ -349,6 +405,15 @@ export default function AdminOrderExecutionAudit() {
           )}
         </section>
 
+        {data?.date && data.date < todayIstDate() && (
+          <section
+            data-testid="execution-audit-historical-note"
+            className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
+          >
+            Historical IST date selected. Runtime records are limited to {data.date}; Kite's live orderbook and trade book are current-day only, so historical broker verification is intentionally not shown.
+          </section>
+        )}
+
         <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
           <div className="border-b border-slate-200 px-4 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -356,7 +421,9 @@ export default function AdminOrderExecutionAudit() {
               <span className="text-xs text-slate-500">Showing {visibleRows.length} of {rows.length}</span>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              Broker status and quantities come from today's Kite snapshot. A missing orderbook match is unconfirmed, not assumed rejected.
+              {data?.date && data.date < todayIstDate()
+                ? "Historical application records for the selected date only; current Kite books are not used to infer old order outcomes."
+                : "Broker status and quantities come from today's Kite snapshot. A missing orderbook match is unconfirmed, not assumed rejected."}
             </p>
           </div>
           {rows.length > 0 && (

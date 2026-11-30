@@ -175,7 +175,8 @@ def test_get_oi_change_offline_returns_data_status_and_anchor_prev(monkeypatch):
 @pytest.mark.parametrize("strike_count", [1, 3, 5, 10, 25])
 def test_oi_change_end_to_end_dummy_windows_are_coherent(monkeypatch, minutes, strike_count):
     ft = FakeTracker()
-    now = datetime.now(timezone.utc)
+    # Pin a mid-session anchor so max lookback windows never depend on when CI starts.
+    now = datetime(2026, 11, 30, 14, 0, tzinfo=timezone(timedelta(hours=5, minutes=30)))
     current_ts = now.isoformat()
     step = 50
     strikes = []

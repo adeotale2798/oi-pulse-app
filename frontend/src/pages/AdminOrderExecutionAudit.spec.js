@@ -73,7 +73,13 @@ describe("AdminOrderExecutionAudit", () => {
       await Promise.resolve();
     });
 
-    expect(api.get).toHaveBeenCalledWith("/admin/order-execution/audit/today", { timeout: 20000 });
+    expect(api.get).toHaveBeenCalledWith(
+      "/admin/order-execution/audit/today",
+      expect.objectContaining({ params: expect.objectContaining({ date: expect.any(String) }), timeout: 20000 }),
+    );
+    expect(container.querySelector('[data-testid="execution-audit-date"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="execution-audit-prev-day"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="execution-audit-next-day"]')).toBeTruthy();
     expect(container.textContent).toContain("Daily execution audit");
     expect(container.textContent).toContain("PARTIALLY FILLED");
     expect(container.textContent).toContain("runtime records are read-only here");
@@ -84,6 +90,61 @@ describe("AdminOrderExecutionAudit", () => {
     expect(records.textContent).toContain("Trade fills1 / 4 qty");
     expect(records.textContent).toContain("Cancel: CANCELLED");
     expect(records.textContent).toContain("24 Nov, 10:30:00 AM IST");
+  });
+
+  it("loads one selected historical date and explains live broker evidence is current-day only", async () => {
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    api.get
+      .mockResolvedValueOnce({
+        data: {
+          date: today,
+          events: [],
+          broker_snapshot: { orders_available: true, trades_available: true, orders: [], trades: [] },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          date: "2025-01-02",
+          events: [],
+          broker_snapshot: {
+            orders_available: false,
+            trades_available: false,
+            orders_error: "Kite broker verification is available only for today's audit date.",
+            trades_error: "Kite broker verification is available only for today's audit date.",
+            orders: [],
+            trades: [],
+          },
+        },
+      });
+
+    await act(async () => {
+      root.render(<AdminOrderExecutionAudit />);
+      await Promise.resolve();
+    });
+    const dateInput = container.querySelector('[data-testid="execution-audit-date"]');
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      ).set;
+      setValue.call(dateInput, "2025-01-02");
+      dateInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(api.get).toHaveBeenLastCalledWith(
+      "/admin/order-execution/audit/today",
+      expect.objectContaining({ params: { date: "2025-01-02" } }),
+    );
+    expect(container.querySelector('[data-testid="execution-audit-historical-note"]')?.textContent)
+      .toContain("historical broker verification is intentionally not shown");
+    expect(container.textContent)
+      .toContain("current Kite books are not used to infer old order outcomes");
   });
 
   it("renders failed runtime checks and attempt details on the audit page", async () => {
@@ -238,6 +299,48 @@ describe("AdminOrderExecutionAudit", () => {
       });
       expect(container.textContent).toContain("2026-11-25");
       expect(container.textContent).toContain("No Kill Switch or Auto RM records");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("moves one calendar day at a time and disables next when today is selected", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-11-27T06:00:00.000Z"));
+    api.get.mockResolvedValue({
+      data: {
+        date: "2026-11-27",
+        read_only: true,
+        events: [],
+        broker_snapshot: { orders_available: true, trades_available: true, orders: [], trades: [] },
+      },
+    });
+
+    try {
+      await act(async () => {
+        root.render(<AdminOrderExecutionAudit />);
+        await Promise.resolve();
+      });
+
+      const dateInput = container.querySelector('[data-testid="execution-audit-date"]');
+      const nextButton = container.querySelector('[data-testid="execution-audit-next-day"]');
+      expect(nextButton.disabled).toBe(true);
+
+      await act(async () => {
+        container.querySelector('[data-testid="execution-audit-prev-day"]').click();
+        await Promise.resolve();
+      });
+
+      expect(dateInput.value).toBe("2026-11-26");
+      expect(nextButton.disabled).toBe(false);
+
+      await act(async () => {
+        nextButton.click();
+        await Promise.resolve();
+      });
+
+      expect(dateInput.value).toBe("2026-11-27");
+      expect(nextButton.disabled).toBe(true);
     } finally {
       jest.useRealTimers();
     }

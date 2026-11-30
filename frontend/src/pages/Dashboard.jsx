@@ -1149,10 +1149,10 @@ export default function Dashboard({ demoMode = false }) {
   useEffect(() => {
     const el = document.documentElement;
     if (darkMode) el.classList.add("dark"); else el.classList.remove("dark");
-    try { localStorage.setItem("darkMode", darkMode ? "1" : "0"); } catch (_) { /* noop */ }
+    try { localStorage.setItem("darkMode", darkMode ? "1" : "0"); } catch { /* noop */ }
   }, [darkMode]);
   useEffect(() => {
-    try { localStorage.setItem("compact", compact ? "1" : "0"); } catch (_) { /* noop */ }
+    try { localStorage.setItem("compact", compact ? "1" : "0"); } catch { /* noop */ }
   }, [compact]);
   // Ctrl/Cmd + B toggles compact sidebar
   useEffect(() => {
@@ -2378,9 +2378,9 @@ export default function Dashboard({ demoMode = false }) {
         description: desc,
         duration: 6000,
         soundKind: "reversal",
-        playSound: playEntitledAlertSound,
-        pushFn: push,
-        pushTitle: `OI Change · ${activeIndex}`,
+        playSound: demoMode ? undefined : playEntitledAlertSound,
+        pushFn: demoMode ? undefined : push,
+        pushTitle: `OI Reversal · ${activeIndex}`,
         pushBody: msg,
       });
       try {
@@ -2433,8 +2433,8 @@ export default function Dashboard({ demoMode = false }) {
         description: desc,
         duration: 7000,
         soundKind: "reversal",
-        playSound: playEntitledAlertSound,
-        pushFn: push,
+        playSound: demoMode ? undefined : playEntitledAlertSound,
+        pushFn: demoMode ? undefined : push,
         pushTitle: `OI Change Alert · ${activeIndex}`,
         pushBody: title,
       });
@@ -2457,6 +2457,7 @@ export default function Dashboard({ demoMode = false }) {
     previous, status, pushActivity, indexInAlertFocus, authState.is_admin, authState.is_member,
     memberPreferences.oi_change_threshold_pct, memberPreferences.alert_cooldown_seconds,
     memberCanReceiveOiChange, memberAlertIndexEnabled, playEntitledAlertSound,
+    demoMode,
   ]);
 
   // -------- Huge OI shift monitor (ATM ± 1 across 1/3/5 min windows) --------
@@ -2988,7 +2989,7 @@ export default function Dashboard({ demoMode = false }) {
             type="button"
             data-testid="btn-show-sidebar"
             onClick={() => setCompact(false)}
-            className="hidden md:flex shrink-0 w-8 flex-col items-center justify-start gap-2 border-r border-slate-200 bg-white/90 px-1 py-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500 hover:bg-emerald-50 hover:text-emerald-800 dark:border-slate-700 dark:bg-slate-900/90 dark:hover:bg-emerald-950/40 dark:hover:text-emerald-200"
+            className="hidden md:flex shrink-0 w-8 flex-col items-center justify-start gap-2 border-r border-slate-200 bg-white/90 px-1 py-3 text-[10px] font-semibold uppercase tracking-wider text-slate-600 hover:bg-emerald-50 hover:text-emerald-800 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-300"
             title="Show sidebar"
           >
             <PanelLeftOpen className="w-4 h-4" />
@@ -2997,7 +2998,7 @@ export default function Dashboard({ demoMode = false }) {
         )}
 
         <main
-          className={`flex-1 min-h-0 overflow-hidden p-0 sm:px-4 md:px-5 dark:text-slate-200 flex flex-col ${
+          className={`flex-1 h-full min-h-0 overflow-hidden p-0 sm:px-4 md:px-5 dark:text-slate-200 flex flex-col ${
             infoTilesOpen ? "sm:pt-4 md:pt-5 sm:pb-4 md:pb-5" : "sm:pt-1.5 md:pt-2 sm:pb-4 md:pb-5"
           } max-md:pb-[calc(3.25rem+env(safe-area-inset-bottom,0px))]`}
         >
@@ -3042,7 +3043,7 @@ export default function Dashboard({ demoMode = false }) {
             />
           </div>
 
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full flex-1 min-h-0 flex flex-col px-2 pt-0 md:pt-0 sm:px-0">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full h-full flex-1 min-h-0 flex flex-col px-2 pt-0 md:pt-0 sm:px-0">
             {/* Same-row chrome: tabs collapse into More as tiles take space (desk density). */}
             <div
               className={`hidden md:flex items-center gap-2 flex-nowrap shrink-0 min-w-0 w-full ${
@@ -3113,7 +3114,7 @@ export default function Dashboard({ demoMode = false }) {
               )}
             </div>
 
-            <div className="relative w-full flex-1 min-h-0">
+            <div className="relative w-full h-full flex-1 min-h-0 overflow-hidden">
             <PanelGroup direction="horizontal" autoSaveId="oi-pulse-split" className="w-full h-full min-h-0">
               <Panel defaultSize={showRightPanel ? 72 : 100} minSize={50} className={`${flash ? "alert-flash" : ""} min-h-0 overflow-hidden`}>
                 {/* Events keeps the dashboard viewport fixed; its directory owns the scroll area. */}
@@ -3335,7 +3336,7 @@ export default function Dashboard({ demoMode = false }) {
                       </div>
                     )}
                     {isMobile && (
-                      <div className="mb-2 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5">
+                      <div className="mb-2 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5" data-testid="oi-tab-strike-around">
                         <StrikeAroundChips
                           dense
                           strikesAround={strikesAround}
@@ -3415,7 +3416,7 @@ export default function Dashboard({ demoMode = false }) {
                           }`}
                           data-testid="market-verdict"
                         >
-                          <span className="uppercase tracking-widest text-[9px] opacity-70 flex items-center gap-1">
+                          <span className="uppercase tracking-widest text-[9px] opacity-70 flex items-center gap-1 font-semibold">
                             Bias
                             <InfoTip testId="market-verdict-tip">
                               {biasGuide(marketIntel.score)}
@@ -3472,85 +3473,29 @@ export default function Dashboard({ demoMode = false }) {
                       <TimeframePills value={timeframe} onChange={setTimeframe} />
                     </div>
                     {(
-                      <div className="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 md:grid-cols-[auto_1fr_1fr] gap-6 items-start text-base" data-testid="change-summary">
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <div className="inline-flex items-center px-3 py-1.5 rounded-md bg-gradient-to-br from-emerald-600 to-teal-600 text-white text-sm font-medium" data-testid="change-summary-title">
-                              Change on {formatDayLabel(current?.timestamp)}
-                            </div>
-                            {typeof current?.pcr === "number" && current.pcr > 0 && (
-                              <div
-                                data-testid="pcr-pill"
-                                title={`Put/Call OI Ratio for ${activeIndex}${selectedExpiry ? " · expiry " + selectedExpiry : ""} · > 1 = bullish (more puts), < 1 = bearish (more calls)`}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-mono-data ${
-                                  current.pcr > 1
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                    : "bg-rose-50 text-rose-700 border-rose-200"
-                                }`}
-                              >
-                                <span className="uppercase tracking-widest text-[9px] opacity-70">
-                                  {activeIndex} PCR
-                                </span>
-                                <span className="text-sm font-semibold">
-                                  {current.pcr.toFixed(2)}
-                                </span>
-                                <span className="text-[10px]">
-                                  {current.pcr > 1 ? "▲" : "▼"}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          {lastPullChange && (
-                            <div className="text-xs text-slate-500 font-mono-data leading-tight" data-testid="last-pull-change">
-                              OI last pulled at{" "}
-                              <span className="text-slate-900">{formatClock(lastPullChange.at, true)}</span>
-                              <br />
-                              in last {lastPullChange.timeframeLabel}:{" "}
-                              <span className={lastPullChange.pe >= 0 ? "text-emerald-600" : "text-rose-600"}>
-                                PE {formatDelta(lastPullChange.pe)}
-                              </span>
-                              {" · "}
-                              <span className={lastPullChange.ce >= 0 ? "text-rose-600" : "text-emerald-600"}>
-                                CE {formatDelta(lastPullChange.ce)}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                        <div className="space-y-2 font-mono-data">
-                          <div className="flex items-center gap-3">
-                            <span className="text-slate-500 w-32 text-sm">Call OI change:</span>
-                            <span className={`text-2xl leading-none ${changeSummary && changeSummary.ce >= 0 ? "text-rose-600 font-bold" : "text-emerald-600 font-bold"} ${!historyReady && changeSummary ? "opacity-60" : ""}`} data-testid="summary-ce-change" title={!historyReady ? `Approximate — only ${availableHistoryMin.toFixed(1)} min of history` : undefined}>
-                              {changeSummary ? `${!historyReady ? "≈ " : ""}${formatDelta(changeSummary.ce)}` : "—"}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <span className="text-slate-500 w-32 text-sm">Put OI change:</span>
-                            <span className={`text-2xl leading-none ${changeSummary && changeSummary.pe >= 0 ? "text-emerald-600 font-bold" : "text-rose-600 font-bold"} ${!historyReady && changeSummary ? "opacity-60" : ""}`} data-testid="summary-pe-change" title={!historyReady ? `Approximate — only ${availableHistoryMin.toFixed(1)} min of history` : undefined}>
-                              {changeSummary ? `${!historyReady ? "≈ " : ""}${formatDelta(changeSummary.pe)}` : "—"}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="space-y-2 font-mono-data">
-                          <div className="flex items-center gap-3">
-                            <span className="text-slate-500 w-44 text-sm">
-                              {activeIndex} at {formatClock((replayFrame || previous)?.timestamp) || "—"}:
-                            </span>
-                            <span className="text-slate-900 text-lg font-semibold" data-testid="summary-price-prev">
-                              {(replayFrame || previous)?.price
-                                ? (replayFrame || previous).price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                      <div className="mt-4 pt-4 border-t border-slate-200/80 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 flex-wrap">
+                        {activeTab === "oi-change" && showMarketMemory ? <div className="w-full"><MarketMemoryCard index={activeIndex} marketOpen={status?.market?.is_market_open} neutralOnly={!authState.is_admin} /></div> : null}
+                        <div data-testid="footer-refresh">
+                          OI last pulled —{" "}
+                          <span className="font-mono-data text-slate-900">
+                            {lastPulledAt
+                              ? formatClock(lastPulledAt, true)
+                              : status?.last_updated_at
+                                ? new Date(status.last_updated_at).toLocaleTimeString()
                                 : "—"}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <span className="text-slate-500 w-44 text-sm">
-                              {activeIndex} at {formatClock(current?.timestamp) || "—"}:
-                            </span>
-                            <span className="text-slate-900 text-lg font-semibold" data-testid="summary-price-now">
-                              {current?.price
-                                ? current.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                                : "—"}
-                            </span>
-                          </div>
+                          </span>
+                        </div>
+                        <div className="text-slate-500 inline-flex items-center gap-2">
+                          {status?.market?.is_market_open === true
+                            ? `Auto-refresh every ${Math.round(pollMs / 1000)}s`
+                            : "Auto-refresh stopped"}
+                          <span className="inline-flex items-center rounded-sm bg-white border border-slate-200 px-1.5 py-0.5 font-mono-data text-emerald-800 dark:bg-slate-900 dark:border-slate-700 dark:text-emerald-300">
+                            {status?.market?.is_market_open === false
+                              ? "Market closed"
+                              : (status?.mode === "kite" || status?.mode === "live")
+                                ? "Live"
+                                : "Offline"}
+                          </span>
                         </div>
                       </div>
                     )}
@@ -3916,20 +3861,17 @@ export default function Dashboard({ demoMode = false }) {
                       onDeskAiPositions={(on) => patchDeskAi({ desk_ai_positions: !!on })}
                       onDeskAiRadar={(on) => patchDeskAi({ desk_ai_radar: !!on })}
                       onOpenTelegramPrefs={authState.is_admin ? () => setTelegramPrefsOpen(true) : undefined}
-                      suggestion={
-                        effectiveSuggestion ? (
-                          <SuggestionBox
-                            indexName={activeIndex}
-                            marketIntel={marketIntel}
-                            changeSummary={changeSummary}
-                            spot={current?.price || current?.atm}
-                            vixNow={current?.vix || status?.vix}
-                            vixOpen={vixSessionOpen}
-                            sessionDate={dataStatus?.data_date || current?.timestamp || lastPulledAt}
-                            isLiveSession={!!status?.market?.is_market_open}
-                          />
-                        ) : null
-                      }
+                      adrUserKey={authState.admin_username || authState.guest_name || (authState.is_admin ? "admin" : "guest")}
+                      onAdjustmentAlert={authState.is_admin ? (payload) => {
+                        pushActivity({
+                          type: "adjust-watch",
+                          index: activeIndex,
+                          strike: payload.strike,
+                          side: payload.side,
+                          at: new Date().toISOString(),
+                          message: `⚠️ ${payload.tradingsymbol}: spot ${payload.spot?.toFixed?.(2)} · ${payload.coveredPct}% band covered — consider adjustment`,
+                        });
+                      } : undefined}
                     />
                   </Panel>
                 </>

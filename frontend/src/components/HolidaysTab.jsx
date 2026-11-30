@@ -182,14 +182,14 @@ export default function HolidaysTab() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3" data-testid="holidays-tab">
+    <div className="flex h-full min-h-0 w-full overflow-hidden flex-col gap-3" data-testid="holidays-tab">
       <PageBrandTitle title="Events" className="mb-1 shrink-0" testId="events-page-title" />
       <div
-        className="flex min-h-0 flex-1 flex-col gap-3 md:grid md:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)] md:grid-rows-[minmax(0,1fr)]"
+        className="flex min-h-0 flex-1 w-full overflow-hidden flex-col gap-3 md:grid md:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)] md:grid-rows-[minmax(0,1fr)]"
         data-testid="events-calendar-layout"
       >
         <div
-          className="hidden h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain pr-1 md:block"
+          className="hidden h-full min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain pr-1 [scrollbar-gutter:stable] md:block"
           data-testid="events-calendar-panel"
         >
       <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4" aria-label="Monthly market events calendar">
@@ -374,7 +374,7 @@ export default function HolidaysTab() {
 
         </div>
 
-        <div className="flex h-full min-h-0 min-w-0 flex-col gap-3" data-testid="events-directory-column">
+        <aside className="grid h-full min-h-0 min-w-0 w-full grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden md:min-h-0" data-testid="events-directory-column">
           <section className="hidden shrink-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-4 md:block" aria-labelledby="selected-events-title" data-testid="calendar-day-details">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -428,7 +428,7 @@ export default function HolidaysTab() {
             )}
           </section>
 
-            <section className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white p-3 sm:p-4" data-testid="events-directory" aria-labelledby="events-directory-title">
+            <section className="grid min-h-0 min-w-0 h-full max-h-full overflow-hidden grid-rows-[auto_auto_minmax(0,1fr)_auto] rounded-xl border border-slate-200 bg-white p-3 sm:p-4" data-testid="events-directory" aria-labelledby="events-directory-title">
         <div className="mb-3 shrink-0">
           <h2 id="events-directory-title" className="text-sm font-semibold text-slate-900" data-testid="events-directory-summary">
               Economic events &amp; NSE holidays
@@ -455,9 +455,9 @@ export default function HolidaysTab() {
           <span className="text-[10px] text-slate-500">Past records are below</span>
         </div>
         <div
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1"
+          className="oi-events-directory-scroll min-h-0 h-full overflow-y-scroll overflow-x-hidden overscroll-contain pr-1 [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100"
           data-testid="events-directory-scroll"
-          style={{ WebkitOverflowScrolling: "touch" }}
+          style={{ WebkitOverflowScrolling: "touch", touchAction: "pan-y", scrollbarWidth: "thin" }}
         >
         <div data-testid="events-directory-list">
           <ol className="divide-y divide-slate-100 rounded-lg border border-slate-100" aria-label="Upcoming events and holidays">
@@ -477,7 +477,7 @@ export default function HolidaysTab() {
         </div>
         </div>
         {pastDirectoryEntries.length > 0 && (
-          <div className="mt-2 shrink-0 border-t border-slate-200 pt-2" data-testid="events-directory-past">
+          <div className="mt-2 max-h-12 shrink-0 overflow-hidden border-t border-slate-200 pt-2" data-testid="events-directory-past">
             <button
               type="button"
               className="flex w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left text-xs font-semibold text-slate-700 transition hover:text-sky-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"
@@ -491,7 +491,7 @@ export default function HolidaysTab() {
           </div>
         )}
       </section>
-        </div>
+        </aside>
       </div>
     </div>
   );

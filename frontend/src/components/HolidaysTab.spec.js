@@ -184,6 +184,7 @@ describe("Events monthly calendar", () => {
     const layout = container.querySelector('[data-testid="events-calendar-layout"]');
     expect(layout.className).toContain("md:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]");
     expect(container.querySelector('[data-testid="holidays-tab"]').className).toContain("h-full");
+    expect(container.querySelector('[data-testid="holidays-tab"]').className).toContain("overflow-hidden");
     const rightColumn = layout.querySelector('[data-testid="events-directory-column"]');
     const selectedDate = rightColumn.querySelector('[data-testid="calendar-day-details"]');
     const directory = container.querySelector('[data-testid="events-directory"]');
@@ -192,14 +193,18 @@ describe("Events monthly calendar", () => {
     expect(directory.querySelector('[data-testid="events-directory-list"]')).not.toBeNull();
     const scrollRegion = directory.querySelector('[data-testid="events-directory-scroll"]');
     expect(scrollRegion.className)
-      .toContain("min-h-0 flex-1 overflow-y-auto");
-    expect(scrollRegion.style.maxHeight).not.toBe("min(34rem, 45vh)");
+      .toContain("min-h-0 h-full overflow-y-scroll");
+    expect(scrollRegion.className).toContain("[scrollbar-gutter:stable]");
 
     const calendarPanel = container.querySelector('[data-testid="events-calendar-panel"]');
     expect(calendarPanel.className).toContain("h-full");
     expect(calendarPanel.className).toContain("overflow-y-auto");
     expect(layout.querySelector('[data-testid="events-directory-column"]').className)
       .toContain("h-full");
+    expect(layout.querySelector('[data-testid="events-directory-column"]').className)
+      .toContain("grid-rows-[auto_minmax(0,1fr)]");
+    expect(directory.className).toContain("h-full");
+    expect(directory.className).toContain("overflow-hidden");
 
     const pastDisclosure = directory.querySelector('[data-testid="events-directory-past-toggle"]');
     expect(pastDisclosure.getAttribute("aria-expanded")).toBe("false");
@@ -263,12 +268,12 @@ describe("Events monthly calendar", () => {
     expect(calendar.className).toContain("md:block");
     expect(selectedDay.className).toContain("hidden");
     expect(selectedDay.className).toContain("md:block");
-    expect(directory.className).not.toContain("hidden");
+    expect(directory.className.split(/\s+/)).not.toContain("hidden");
     expect(container.querySelector('[data-testid="events-directory-summary"]').textContent)
       .toBe("Economic events & NSE holidays");
     expect(container.querySelector('[data-testid="events-directory-filter"]').getAttribute("aria-label"))
       .toBe("Filter events and holidays");
     expect(container.querySelector('[data-testid="events-directory-scroll"]').className)
-      .toContain("overflow-y-auto");
+      .toContain("overflow-y-scroll");
   });
 });

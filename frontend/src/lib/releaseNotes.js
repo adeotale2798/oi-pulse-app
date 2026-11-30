@@ -4,6 +4,36 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.58",
+    date: "2026-11-30",
+    user: [
+      "Fictional walkthrough OI alerts now stay in-app and cannot play live alert sounds or send push notifications.",
+    ],
+    admin: [
+      "Added required CI checks for full backend/frontend tests, frontend lint, and production build; stabilized date- and session-dependent regression tests.",
+    ],
+  },
+  {
+    version: "24.57",
+    date: "2026-11-30",
+    user: [
+      "Admin Upload shows the saved constituent row count and original upload date beside the reuse button.",
+    ],
+    admin: [
+      "The summary comes from the existing upload metadata; confirmation remains freshness-only and does not alter constituent rows or the original upload timestamp.",
+    ],
+  },
+  {
+    version: "24.56",
+    date: "2026-11-30",
+    user: [
+      "Admin Upload can confirm saved Nifty 50, Bank Nifty, and Sensex constituents as current without uploading a file when the rows have not changed.",
+    ],
+    admin: [
+      "Confirmation refreshes only the freshness metadata; stored constituent rows and the original upload timestamp remain unchanged.",
+    ],
+  },
+  {
     version: "24.52",
     date: "2026-11-25",
     user: [

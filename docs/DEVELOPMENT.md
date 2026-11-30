@@ -377,6 +377,15 @@ cp frontend/.env.example frontend/.env.local
 
 Documented keys: [LOCAL_SETUP.md](./LOCAL_SETUP.md). Never put Kite secrets in git or `REACT_APP_*`.
 
+## Release checks
+
+GitHub Actions workflow `.github/workflows/release-checks.yml` runs the full
+backend pytest suite and the frontend standalone Node tests, Jest coverage,
+ESLint, and production build on pull requests and pushes to `main`. Configure
+the repository's branch protection/ruleset to require the `backend-tests` and
+`frontend-quality` checks before merge; workflow definitions cannot enable
+those repository settings themselves.
+
 ## Commands
 
 ```bash

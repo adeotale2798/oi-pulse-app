@@ -257,9 +257,12 @@ protection.
 
 ## Daily Admin audit
 
-The Admin menu's **Daily execution audit** page is a read-only, current-IST-day
-view of existing Kill Switch and Auto RM events/protection mappings joined to
-the current Admin Kite orderbook and trade book. The runtime writes daily,
+The Admin menu's **Daily execution audit** page is a read-only, one-IST-day
+view of existing Kill Switch and Auto RM events/protection mappings. It opens
+on today and the date picker loads one selected date at a time; it does not
+combine records from multiple days. Auto RM/Kill Switch dialog **Recent
+activity** is current-day-only and older entries are omitted when the IST date
+changes. The runtime writes daily,
 account-scoped summaries into the existing events collection for Kill Switch
 eligibility checks, runtime processing failures, and Auto RM position
 reconciliations. Each summary retains its latest pass/fail or protection
@@ -267,7 +270,12 @@ outcome, sanitized error detail, last-attempt time, and number of recorded
 evaluations; this count is not a count of broker orders. Aggregating by day and
 order/position keeps repeated polling from creating an unbounded row per tick.
 The audit page itself is read-only and creates no separate report or
-audit-specific collection. It refreshes when the IST calendar day changes.
+audit-specific collection. At IST midnight the audit page moves its selection
+to the new current day. Historical dates show stored runtime records only:
+Kite's orderbook and trade book are live current-day views, so the app does not
+compare a historical event against today's broker data or imply that the order
+was missing/rejected. The page labels historical broker verification as
+unavailable. On today's date, current Kite evidence is joined as before.
 At service startup and each IST midnight, prior-day `attempt:` summary
 documents are removed from the events collection. Canonical order-action
 events and protection mappings are retained because they prevent duplicate

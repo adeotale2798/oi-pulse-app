@@ -221,6 +221,16 @@ def test_order_execution_audit_uses_ist_calendar_day_boundaries():
     assert end == datetime(2026, 11, 24, 18, 30, tzinfo=timezone.utc)
 
 
+def test_order_execution_audit_selected_date_uses_ist_boundaries_and_rejects_bad_dates():
+    day, start, end = server._order_execution_audit_window_for_date("2026-11-24")
+
+    assert day == "2026-11-24"
+    assert start == datetime(2026, 11, 23, 18, 30, tzinfo=timezone.utc)
+    assert end == datetime(2026, 11, 24, 18, 30, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        server._order_execution_audit_window_for_date("24-11-2026")
+
+
 def test_order_execution_audit_normalizes_naive_mongo_datetimes_as_utc():
     normalized = server._normalize_order_execution_audit_datetimes({
         "created_at": datetime(2026, 11, 24, 8, 44),
@@ -307,6 +317,59 @@ async def test_order_execution_audit_surfaces_missing_broker_snapshot(monkeypatc
     assert result["broker_snapshot"]["account_connected"] is False
     assert result["broker_snapshot"]["orders_available"] is False
     assert "not connected" in result["broker_snapshot"]["orders_error"]
+
+
+@pytest.mark.asyncio
+async def test_historical_audit_date_excludes_other_days_and_skips_live_broker_snapshot(monkeypatch):
+    today_start = datetime(2026, 11, 26, 18, 30, tzinfo=timezone.utc)
+    today_end = datetime(2026, 11, 27, 18, 30, tzinfo=timezone.utc)
+    monkeypatch.setattr(
+        server,
+        "_order_execution_audit_day_window",
+        lambda: ("2026-11-27", today_start, today_end),
+    )
+    monkeypatch.setattr(server, "tracker", SimpleNamespace(kite_user_id="admin-kite"))
+
+    async def unexpected_broker_read(_owner_id):
+        raise AssertionError("historical audit must not read today's Kite session")
+
+    monkeypatch.setattr(server, "_order_execution_account_context", unexpected_broker_read)
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(
+            order_execution_accounts=_ReadOnlyCollection([{
+                "user_id": "admin",
+                "role": "admin",
+                "owner_id": "admin-owner",
+                "broker_account_id": "admin-kite",
+            }]),
+            order_execution_events=_ReadOnlyCollection([
+                {
+                    "owner_id": "admin-owner",
+                    "feature": "auto_rm",
+                    "status": "DEGRADED",
+                    "created_at": datetime(2026, 11, 23, 18, 30, tzinfo=timezone.utc),
+                },
+                {
+                    "owner_id": "admin-owner",
+                    "feature": "auto_rm",
+                    "status": "PASS",
+                    "created_at": datetime(2026, 11, 24, 18, 30, tzinfo=timezone.utc),
+                },
+            ]),
+            order_execution_protections=_ReadOnlyCollection(),
+        ),
+    )
+
+    result = await server.admin_order_execution_audit_today(
+        date="2026-11-24", _admin=True
+    )
+
+    assert result["date"] == "2026-11-24"
+    assert [row["status"] for row in result["events"]] == ["DEGRADED"]
+    assert result["broker_snapshot"]["orders_available"] is False
+    assert "only for today's audit date" in result["broker_snapshot"]["orders_error"]
 
 
 async def _no_context():
