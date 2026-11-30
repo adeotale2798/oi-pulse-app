@@ -1,5 +1,33 @@
 # Changelog
 
+## V24.65 — 2026-11-30
+
+Move the OI change-alert threshold control beside the last-pulled timestamp in the chart header and keep both visible together on phone widths, removing the separate threshold-only row.
+
+## V24.64 — 2026-11-30
+
+Move the OI lookback timeline and timeframe selector above the OI Change summary, matching the prior layout while retaining the restored PCR, last-pull, delta, and price readouts.
+
+## V24.63 — 2026-11-30
+
+Restore the complete OI Change summary: date and PCR chips, last-pull CE/PE deltas, selected-window Call/Put totals, and baseline/current spot values. Keep approximate-history indicators and percentages without changing the underlying OI calculations.
+
+## V24.62 — 2026-11-30
+
+Restore visible Call OI and Put OI change totals and their baseline percentages in the OI Change view. Partial history is marked approximate, and a missing baseline is explained; the existing underlying OI calculations are unchanged.
+
+## V24.61 — 2026-11-30
+
+Admin Error Log rows now expose their sanitized technical traceback on demand, making dashboard boundary and Order Execution failures diagnosable without dumping stack traces into the default table view.
+
+## V24.60 — 2026-11-30
+
+When Admin session validation is temporarily unavailable, the Error Log now explains that the request did not reach Mongo storage instead of implying `error_logs` is down. Destructive cleanup stays disabled until a successful log read; Refresh remains available for retry.
+
+## V24.59 — 2026-11-30
+
+Show the OI last-pulled and refresh status once per active OI view. Remove the duplicate copy from the OI Change panel while keeping the shared footer for both OI Change and Open Interest.
+
 ## V24.58 — 2026-11-30
 
 Add GitHub Actions release checks for complete backend and frontend tests, lint, and production build. Make the OI lookback test independent of test start time, pin the execution-audit date test clock, and prevent fictional walkthrough alerts from using live sound or push delivery.

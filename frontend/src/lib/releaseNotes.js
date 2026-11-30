@@ -4,6 +4,78 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.65",
+    date: "2026-11-30",
+    user: [
+      "The OI change-alert threshold now sits beside the last-pulled time instead of taking a separate row.",
+    ],
+    admin: [
+      "The compact paired controls remain available at phone widths; the threshold value and alert behavior are unchanged.",
+    ],
+  },
+  {
+    version: "24.64",
+    date: "2026-11-30",
+    user: [
+      "The OI Change timeframe slider and buttons now appear above the comparison summary, as in the earlier desk layout.",
+    ],
+    admin: [
+      "Timeframe controls and summary are grouped in one tested component; data selection and OI calculations are unchanged.",
+    ],
+  },
+  {
+    version: "24.63",
+    date: "2026-11-30",
+    user: [
+      "Restored the full OI Change summary: date and PCR chips, last-pull CE/PE changes, selected-window Call/Put totals, and prices at both comparison snapshots.",
+      "Partial history remains clearly marked approximate, with percentage-of-starting-OI context retained.",
+    ],
+    admin: [
+      "The presentation reuses the existing snapshots and summary calculations; no market-data or lookback behavior changed.",
+    ],
+  },
+  {
+    version: "24.62",
+    date: "2026-11-30",
+    user: [
+      "The OI Change view again shows summed Call and Put OI changes with their percentage of starting OI.",
+      "Partial history is marked approximate; the view explains when it is still waiting for a comparison snapshot.",
+    ],
+    admin: [
+      "The readout reuses the existing visible-strike OI summary and does not change snapshot selection, lookback, or OI calculations.",
+    ],
+  },
+  {
+    version: "24.61",
+    date: "2026-11-30",
+    user: [
+      "Admin Error Log records can now expand sanitized technical details when deeper troubleshooting is needed.",
+    ],
+    admin: [
+      "Persisted redacted tracebacks are displayed only on demand; ordinary log rows remain compact.",
+    ],
+  },
+  {
+    version: "24.60",
+    date: "2026-11-30",
+    user: [
+      "The Error Log now distinguishes a temporary Admin-session outage from an unavailable error database and offers a safe retry.",
+    ],
+    admin: [
+      "A 503 from Admin session validation occurs before the error-log route reads Mongo; cleanup controls stay disabled until a successful log read.",
+    ],
+  },
+  {
+    version: "24.59",
+    date: "2026-11-30",
+    user: [
+      "Removed the duplicate OI last-pulled and refresh-status row from the OI Change view.",
+    ],
+    admin: [
+      "A single shared footer now serves both OI Change and Open Interest, avoiding duplicate market freshness indicators.",
+    ],
+  },
+  {
     version: "24.58",
     date: "2026-11-30",
     user: [
@@ -31,6 +103,39 @@ export const RELEASE_NOTES = [
     ],
     admin: [
       "Confirmation refreshes only the freshness metadata; stored constituent rows and the original upload timestamp remain unchanged.",
+    ],
+  },
+  {
+    version: "24.55",
+    date: "2026-11-27",
+    user: [
+      "Auto RM and Kill Switch activity now focuses on the current IST day, and the Admin execution audit can review a selected date.",
+      "Daily audit summaries are disposable while broker-action and active-protection records remain retained for safety.",
+    ],
+    admin: [
+      "Execution audit queries are date-scoped in IST; daily attempt summaries are cleaned up without deleting canonical idempotency events or active protection mappings.",
+    ],
+  },
+  {
+    version: "24.54",
+    date: "2026-11-27",
+    user: [
+      "The Events screen stays fixed while the monthly calendar and economic-events directory scroll independently.",
+      "Past event records remain accessible without moving or resizing the dashboard.",
+    ],
+    admin: [
+      "Calendar and event-directory scrolling stays within their panels; the dashboard viewport remains fixed.",
+    ],
+  },
+  {
+    version: "24.53",
+    date: "2026-11-27",
+    user: [
+      "Confirmed Nifty 50, Bank Nifty, and Sensex constituents stay active until a successful replacement upload.",
+      "NSE holidays can be refreshed from the official source, with manual CSV/XLSX upload retained as a fallback.",
+    ],
+    admin: [
+      "Constituent replacement remains validation-gated; the holiday refresh validates the complete response, replaces only the fetched year, and is registered for API monitoring.",
     ],
   },
   {

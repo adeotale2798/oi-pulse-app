@@ -40,6 +40,12 @@ function fmtDay(iso) {
 }
 
 function loadErrorMessage(error) {
+  if (
+    error?.response?.status === 503
+    && /admin authentication is temporarily unavailable/i.test(apiDetail(error, ""))
+  ) {
+    return "Admin authentication is temporarily unavailable. The error-log request did not reach storage, so its availability is unknown. Retry when the Admin session service recovers.";
+  }
   if (["ECONNABORTED", "ETIMEDOUT"].includes(error?.code) || /timeout/i.test(error?.message || "")) {
     return "The error log took too long to load. Check the backend connection and retry.";
   }
@@ -55,6 +61,7 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
   const [srcFilter, setSrcFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
+  const [adminAuthUnavailable, setAdminAuthUnavailable] = useState(false);
   const [stored, setStored] = useState(null);
   const [oldest, setOldest] = useState(null);
   const [newest, setNewest] = useState(null);
@@ -75,6 +82,7 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
     const requestId = ++loadRequestIdRef.current;
     setLoading(true);
     setErr("");
+    setAdminAuthUnavailable(false);
     setMarkSeenError("");
     try {
       const requestErrors = (selectedSource) => {
@@ -106,6 +114,11 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
       }
     } catch (e) {
       if (requestId !== loadRequestIdRef.current) return;
+      // The Admin dependency runs before the route; a 503 here says nothing about error_logs itself.
+      setAdminAuthUnavailable(
+        e?.response?.status === 503
+        && /admin authentication is temporarily unavailable/i.test(apiDetail(e, "")),
+      );
       setErr(loadErrorMessage(e));
       setRows([]);
       setSources([]);
@@ -182,7 +195,7 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
           </DialogDescription>
         </DialogHeader>
         <div className="text-[11px] text-slate-600 whitespace-normal break-words" data-testid="error-log-stats">
-          Stored in Mongo <code>error_logs</code>: <b>{stored == null ? (loading ? "Loading…" : err ? "Unavailable" : 0) : stored}</b>
+          Stored in Mongo <code>error_logs</code>: <b>{stored == null ? (loading ? "Loading…" : adminAuthUnavailable ? "Not checked" : err ? "Unavailable" : 0) : stored}</b>
           {stored == null && (loading || err) ? null : stored === 1 ? " record" : " records"}
           {oldest ? <> from {fmtDay(oldest)} to {fmtDay(newest)}</> : null}.
         </div>
@@ -230,7 +243,7 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
               Hide sources{hiddenSources.length ? ` (${hiddenSources.length})` : ""}
             </Button>
             {hideMenuOpen ? (
-              <div className="absolute left-0 top-8 z-50 max-h-64 min-w-52 overflow-auto rounded-md border border-slate-200 bg-white p-2 shadow-lg">
+              <div data-testid="error-hide-sources-menu" className="absolute left-0 top-8 z-50 max-h-64 min-w-52 overflow-auto rounded-md border border-slate-200 bg-white p-2 shadow-lg max-md:left-auto max-md:right-0">
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Hide from this log</div>
                 {sources.length ? sources.map((src) => (
                   <label key={src} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[11px] hover:bg-slate-50">
@@ -254,10 +267,10 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
             disabled={!oldest}
           />
           <span>days</span>
-          <Button type="button" size="sm" variant="outline" className="h-7" disabled={!oldest} onClick={purgeOldest} data-testid="error-purge">
+          <Button type="button" size="sm" variant="outline" className="h-7" disabled={!oldest || loading || !!err} onClick={purgeOldest} data-testid="error-purge">
             Delete range
           </Button>
-          <Button type="button" size="sm" variant="outline" className="h-7 text-rose-700" onClick={flushAll} data-testid="error-flush">
+          <Button type="button" size="sm" variant="outline" className="h-7 text-rose-700" onClick={flushAll} disabled={loading || !!err} data-testid="error-flush">
             Flush all
           </Button>
         </div>
@@ -287,6 +300,19 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
                   <td className="px-2 py-1">
                     <div className="text-slate-800 whitespace-pre-wrap break-words">{row.message}</div>
                     <div className="text-[10px] text-slate-400 whitespace-normal break-words">{row.path}</div>
+                    {row.traceback ? (
+                      <details
+                        data-testid={`error-log-details-${row.id}`}
+                        className="mt-1 text-[10px] text-slate-500"
+                      >
+                        <summary className="w-fit cursor-pointer select-none hover:text-slate-800">
+                          Technical details
+                        </summary>
+                        <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2 font-mono-data text-[10px] text-slate-700">
+                          {row.traceback}
+                        </pre>
+                      </details>
+                    ) : null}
                   </td>
                   <td className="px-2 py-1 text-right font-mono-data">{row.count || 1}</td>
                 </tr>
