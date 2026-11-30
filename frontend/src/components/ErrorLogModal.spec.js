@@ -65,6 +65,7 @@ describe("ErrorLogModal loading state", () => {
             kind: "ValueError",
             message: "Invalid response",
             path: "/api/example",
+            traceback: "Traceback (most recent call last):\nValueError: Invalid response",
             count: 1,
           }],
           sources: ["api"],
@@ -79,6 +80,8 @@ describe("ErrorLogModal loading state", () => {
     expect(container.querySelector('[data-testid="error-log-stats"]').textContent).toContain("1 record");
     expect(container.querySelector('[data-testid="error-log-visible-count"]').textContent).toBe("1 shown");
     expect(container.textContent).toContain("Invalid response");
+    expect(container.querySelector('[data-testid="error-log-details-error-1"]').textContent)
+      .toContain("ValueError: Invalid response");
   });
 
   it("loads an initial source once instead of duplicating the request after filter state sync", async () => {
@@ -137,6 +140,59 @@ describe("ErrorLogModal loading state", () => {
     expect(container.textContent).toContain("Database unavailable");
     expect(container.textContent).not.toContain("No stored errors yet");
     expect(container.textContent).toContain("Error entries are unavailable. Use Refresh to try again.");
+  });
+
+  it("keeps the Hide sources menu aligned inside the phone-width modal", async () => {
+    api.get.mockResolvedValue({
+      data: { errors: [], sources: [], stored: 0, oldest: null, newest: null },
+    });
+
+    await act(async () => {
+      root.render(<ErrorLogModal open onOpenChange={jest.fn()} />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      container.querySelector('[data-testid="error-hide-sources"]').click();
+    });
+
+    const menu = container.querySelector('[data-testid="error-hide-sources-menu"]');
+    expect(menu.className).toContain("max-md:right-0");
+    expect(menu.className).toContain("max-md:left-auto");
+  });
+
+  it("distinguishes Admin auth outages from error-log storage failures and allows retry", async () => {
+    api.get
+      .mockRejectedValueOnce({
+        response: {
+          status: 503,
+          data: { detail: "Admin authentication is temporarily unavailable" },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: { errors: [], sources: [], stored: 0, oldest: null, newest: null },
+      });
+
+    await act(async () => {
+      root.render(<ErrorLogModal open onOpenChange={jest.fn()} />);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(container.querySelector('[data-testid="error-log-stats"]').textContent)
+      .toContain("Not checked");
+    expect(container.querySelector('[data-testid="error-log-error"]').textContent)
+      .toContain("error-log request did not reach storage");
+    expect(container.querySelector('[data-testid="error-flush"]').disabled).toBe(true);
+
+    await act(async () => {
+      container.querySelector('[data-testid="error-log-modal"] button').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="error-log-stats"]').textContent)
+      .toContain("0 records");
+    expect(container.querySelector('[data-testid="error-log-error"]')).toBeNull();
+    expect(container.querySelector('[data-testid="error-flush"]').disabled).toBe(false);
   });
 
   it("explains when the server cannot be reached", async () => {

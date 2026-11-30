@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Header from "@/components/Header";
 import Sidebar from "@/components/Sidebar";
 import OIChart from "@/components/OIChart";
+import OiChangeSummary from "@/components/OiChangeSummary";
 import TimeframePills from "@/components/TimeframePills";
 import AlertsPanel from "@/components/AlertsPanel";
 import SuggestionBox from "@/components/SuggestionBox";
@@ -3315,13 +3316,45 @@ export default function Dashboard({ demoMode = false }) {
                           </span>
                         </button>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-end gap-2">
                         {lastPulledAt && (
-                          <span className="hidden md:inline-flex items-center gap-1 text-[11px] text-slate-500 font-mono-data mr-2" data-testid="last-pulled">
+                          <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-slate-500 font-mono-data" data-testid="last-pulled">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                             Pulled {formatClock(lastPulledAt, true)}
                           </span>
                         )}
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              className="inline-flex items-center gap-1 rounded-sm px-1.5 py-1 text-[11px] text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+                              data-testid="change-alert-threshold-wrapper"
+                              title="Toast when CE or PE OI change hits this percent"
+                            >
+                              <Bell className="w-3 h-3" />
+                              ≥{changeAlertPct}%
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverContent align="end" className="w-48 p-3 space-y-1.5" data-testid="change-alert-threshold-menu">
+                            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">OI change toast</div>
+                            <label className="flex items-center gap-1.5 text-[12px] text-slate-700">
+                              <span>Alert on ≥</span>
+                              <input
+                                data-testid="change-alert-threshold"
+                                type="number"
+                                step="0.5"
+                                min="0.1"
+                                value={changeAlertPct}
+                                onChange={(e) => {
+                                  const v = parseFloat(e.target.value);
+                                  if (Number.isFinite(v) && v > 0) setChangeAlertPct(v);
+                                }}
+                                className="w-14 px-1 py-0.5 rounded border border-slate-200 bg-white font-mono-data text-right"
+                              />
+                              <span>%</span>
+                            </label>
+                          </PopoverContent>
+                        </Popover>
                       </div>
                     </div>
                     {replayOpen && (
@@ -3344,40 +3377,6 @@ export default function Dashboard({ demoMode = false }) {
                         />
                       </div>
                     )}
-                    <div className="mb-2 flex items-center justify-end">
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <button
-                            type="button"
-                            className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800"
-                            data-testid="change-alert-threshold-wrapper"
-                            title="Toast when CE or PE OI change hits this percent"
-                          >
-                            <Bell className="w-3 h-3" />
-                            ≥{changeAlertPct}%
-                          </button>
-                        </PopoverTrigger>
-                        <PopoverContent align="end" className="w-48 p-3 space-y-1.5" data-testid="change-alert-threshold-menu">
-                          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">OI change toast</div>
-                          <label className="flex items-center gap-1.5 text-[12px] text-slate-700">
-                            <span>Alert on ≥</span>
-                            <input
-                              data-testid="change-alert-threshold"
-                              type="number"
-                              step="0.5"
-                              min="0.1"
-                              value={changeAlertPct}
-                              onChange={(e) => {
-                                const v = parseFloat(e.target.value);
-                                if (Number.isFinite(v) && v > 0) setChangeAlertPct(v);
-                              }}
-                              className="w-14 px-1 py-0.5 rounded border border-slate-200 bg-white font-mono-data text-right"
-                            />
-                            <span>%</span>
-                          </label>
-                        </PopoverContent>
-                      </Popover>
-                    </div>
                     <div
                       className={`transition-opacity duration-300 ${oiLoading && current?.index && current.index !== activeIndex ? "opacity-40" : "opacity-100"}`}
                     >
@@ -3460,45 +3459,28 @@ export default function Dashboard({ demoMode = false }) {
                         </div>
                       </div>
                     ))}
-                    <div className="mt-3 pt-3 border-t border-slate-100 space-y-3">
-                      <div className="flex items-center justify-between text-xs font-mono-data text-slate-600">
-                        <span data-testid="window-start-label">{windowStartLabel}</span>
-                        <span className="flex-1 mx-3 h-1.5 rounded-full bg-slate-100 relative">
-                          <span className="absolute inset-y-0 left-0 rounded-full bg-sky-500" style={{ width: "100%" }} />
-                          <span className="absolute -top-1 left-0 w-3.5 h-3.5 rounded-full bg-sky-500 border-2 border-white shadow" />
-                          <span className="absolute -top-1 right-0 w-3.5 h-3.5 rounded-full bg-sky-500 border-2 border-white shadow" />
-                        </span>
-                        <span data-testid="window-end-label">{formatClock(current?.timestamp, true) || formatClock(lastPulledAt, true) || "—"}</span>
-                      </div>
-                      <TimeframePills value={timeframe} onChange={setTimeframe} />
-                    </div>
-                    {(
-                      <div className="mt-4 pt-4 border-t border-slate-200/80 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 flex-wrap">
-                        {activeTab === "oi-change" && showMarketMemory ? <div className="w-full"><MarketMemoryCard index={activeIndex} marketOpen={status?.market?.is_market_open} neutralOnly={!authState.is_admin} /></div> : null}
-                        <div data-testid="footer-refresh">
-                          OI last pulled —{" "}
-                          <span className="font-mono-data text-slate-900">
-                            {lastPulledAt
-                              ? formatClock(lastPulledAt, true)
-                              : status?.last_updated_at
-                                ? new Date(status.last_updated_at).toLocaleTimeString()
-                                : "—"}
-                          </span>
-                        </div>
-                        <div className="text-slate-500 inline-flex items-center gap-2">
-                          {status?.market?.is_market_open === true
-                            ? `Auto-refresh every ${Math.round(pollMs / 1000)}s`
-                            : "Auto-refresh stopped"}
-                          <span className="inline-flex items-center rounded-sm bg-white border border-slate-200 px-1.5 py-0.5 font-mono-data text-emerald-800 dark:bg-slate-900 dark:border-slate-700 dark:text-emerald-300">
-                            {status?.market?.is_market_open === false
-                              ? "Market closed"
-                              : (status?.mode === "kite" || status?.mode === "live")
-                                ? "Live"
-                                : "Offline"}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                    {/* Keep the summed CE/PE measurements visible; the chart bars alone don't expose their net window change. */}
+                    <OiChangeSummary
+                      summary={changeSummary}
+                      historyReady={historyReady}
+                      timeframeLabel={timeframeLabel}
+                      timeframe={timeframe}
+                      onTimeframeChange={setTimeframe}
+                      windowStartLabel={windowStartLabel}
+                      windowEndLabel={formatClock(current?.timestamp, true) || formatClock(lastPulledAt, true) || "—"}
+                      index={activeIndex}
+                      expiry={selectedExpiry}
+                      pcr={current?.pcr}
+                      lastPullChange={lastPullChange}
+                      availableHistoryMin={availableHistoryMin}
+                      previousTimestamp={(replayFrame || previous)?.timestamp}
+                      currentTimestamp={current?.timestamp}
+                      formatDelta={formatDelta}
+                      formatClock={formatClock}
+                      formatDayLabel={formatDayLabel}
+                      previousPrice={(replayFrame || previous)?.price}
+                      currentPrice={current?.price}
+                    />
                     </div>
                   </TabsContent>
                 )}
@@ -3557,6 +3539,18 @@ export default function Dashboard({ demoMode = false }) {
                       showSignals={effectiveChartSignals}
                     />
                     <div className="mt-3 pt-3 border-t border-slate-100">
+                      <TimeframePills value={timeframe} onChange={setTimeframe} />
+                    </div>
+                    <div className="mt-3 pt-3 border-t border-slate-100 space-y-3">
+                      <div className="flex items-center justify-between text-xs font-mono-data text-slate-600">
+                        <span data-testid="window-start-label">{windowStartLabel}</span>
+                        <span className="flex-1 mx-3 h-1.5 rounded-full bg-slate-100 relative">
+                          <span className="absolute inset-y-0 left-0 rounded-full bg-sky-500" style={{ width: "100%" }} />
+                          <span className="absolute -top-1 left-0 w-3.5 h-3.5 rounded-full bg-sky-500 border-2 border-white shadow" />
+                          <span className="absolute -top-1 right-0 w-3.5 h-3.5 rounded-full bg-sky-500 border-2 border-white shadow" />
+                        </span>
+                        <span data-testid="window-end-label">{formatClock(current?.timestamp, true) || formatClock(lastPulledAt, true) || "—"}</span>
+                      </div>
                       <TimeframePills value={timeframe} onChange={setTimeframe} />
                     </div>
                   </TabsContent>
