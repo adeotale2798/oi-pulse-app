@@ -12,9 +12,14 @@ describe("release notes", () => {
     expect(RELEASE_NOTES.some((release) => release.version === version)).toBe(true);
   });
 
-  it("includes the current release note for reopened Auto RM positions", () => {
+  it("includes the current release note for the holiday tile", () => {
     expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
-    expect(RELEASE_NOTES[0].user.join(" ")).toContain("closed and reopened");
+    expect(RELEASE_NOTES[0].user.join(" ").toLowerCase()).toContain("holiday tile");
+  });
+
+  it("retains the release note for reopened Auto RM positions", () => {
+    const autoRmRelease = RELEASE_NOTES.find((release) => release.version === "24.70");
+    expect(autoRmRelease.user.join(" ")).toContain("closed and reopened");
   });
 
   it("retains the V24.66 Kite rate-limiting note", () => {

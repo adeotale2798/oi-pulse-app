@@ -1,6 +1,7 @@
 import asyncio
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
 from types import ModuleType, SimpleNamespace
 import time
 
@@ -1044,6 +1045,177 @@ async def test_kite_request_queue_paces_calls_across_runtime_instances(monkeypat
             for lane in tuple(active_runtime._kite_request_lanes.values()):
                 await active_runtime._stop_kite_request_lane(lane)
             active_runtime._kite_request_lanes.clear()
+
+
+@pytest.mark.asyncio
+async def test_publisher_quote_queue_batches_same_client_requests(monkeypatch):
+    runtime, _db, _kite, _account_settings = _build_simulator(monkeypatch, "monitor")
+    calls = []
+
+    class _QuoteKite:
+        def quote(self, instruments):
+            requested = instruments if isinstance(instruments, list) else [instruments]
+            calls.append(list(requested))
+            return {
+                str(instrument): {"last_price": 25000}
+                for instrument in requested
+            }
+
+    kite = _QuoteKite()
+    api_key = "publisher-quote-batch-key"
+    try:
+        first, second = await asyncio.gather(
+            runtime.read_publisher_quote(api_key, kite, "NSE:NIFTY 50"),
+            runtime.read_publisher_quote(api_key, kite, "BSE:SENSEX"),
+        )
+
+        assert calls == [["NSE:NIFTY 50", "BSE:SENSEX"]]
+        assert first == {"NSE:NIFTY 50": {"last_price": 25000}}
+        assert second == {"BSE:SENSEX": {"last_price": 25000}}
+    finally:
+        for lane in tuple(runtime._kite_request_lanes.values()):
+            await runtime._stop_kite_request_lane(lane)
+        runtime._kite_request_lanes.clear()
+
+
+@pytest.mark.asyncio
+async def test_quote_batch_limit_is_500_unique_instruments(monkeypatch):
+    runtime, _db, _kite, _account_settings = _build_simulator(monkeypatch, "monitor")
+    kite = object()
+    context = SimpleNamespace(
+        owner_id="publisher:test",
+        context={"kite": kite},
+    )
+    loop = asyncio.get_running_loop()
+    first = runtime_module._KiteRequest(
+        context, "quote", (list(range(300)),), {}, loop.create_future(), False
+    )
+    fits = runtime_module._KiteRequest(
+        context, "quote", (list(range(200, 500)),), {}, loop.create_future(), False
+    )
+    exceeds = runtime_module._KiteRequest(
+        context, "quote", (list(range(300, 501)),), {}, loop.create_future(), False
+    )
+
+    first_keys = {str(i) for i in range(300)}
+    assert runtime._can_batch_quote_requests(first, fits, first_keys)
+    assert not runtime._can_batch_quote_requests(
+        first, exceeds, first_keys
+    )
+
+
+@pytest.mark.asyncio
+async def test_cancelled_publisher_quote_is_not_dispatched_after_cooldown(monkeypatch):
+    runtime, db, _kite, _account_settings = _build_simulator(monkeypatch, "monitor")
+    calls = []
+
+    class _QuoteKite:
+        api_key = "publisher-cancel-key"
+
+        def quote(self, instrument):
+            calls.append(instrument)
+            return {}
+
+    api_key = "publisher-cancel-key"
+    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    db.order_execution_request_limits.rows.append({
+        "_id": key_hash,
+        "lock_expires_at": datetime(1970, 1, 1, tzinfo=timezone.utc),
+        "next_request_at": datetime.now(timezone.utc),
+        "next_quote_at": datetime.now(timezone.utc),
+        "blocked_until": datetime.now(timezone.utc) + timedelta(seconds=0.2),
+        "backoff_seconds": 30,
+        "order_action_times": [],
+    })
+    try:
+        pending = asyncio.create_task(
+            runtime.read_publisher_quote(api_key, _QuoteKite(), "NSE:NIFTY 50")
+        )
+        await asyncio.sleep(0.02)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        await asyncio.sleep(0.25)
+        assert calls == []
+    finally:
+        for lane in tuple(runtime._kite_request_lanes.values()):
+            await runtime._stop_kite_request_lane(lane)
+        runtime._kite_request_lanes.clear()
+
+
+@pytest.mark.asyncio
+async def test_publisher_quotes_share_api_key_pacing_with_order_execution(monkeypatch):
+    runtime, db, _kite, _account_settings = _build_simulator(monkeypatch, "monitor")
+    other_runtime = OrderExecutionRuntime(
+        db,
+        account_provider=lambda _owner: _async_value(None),
+        settings_provider=lambda: _async_value({}),
+        instrument_provider=lambda: [],
+        index_config_provider=lambda: {},
+        live_gate=lambda _settings, _role: False,
+    )
+    starts = []
+
+    class _RecordedQuoteKite:
+        def quote(self, _instruments):
+            starts.append(time.monotonic())
+            return {}
+
+    api_key = "shared-publisher-order-quote-key"
+    publisher_kite = _RecordedQuoteKite()
+    account_kite = _RecordedQuoteKite()
+    account_monitor = SimpleNamespace(
+        owner_id="member:shared-key",
+        context={"api_key": api_key, "kite": account_kite},
+    )
+
+    try:
+        await asyncio.gather(
+            runtime.read_publisher_quote(api_key, publisher_kite, "NSE:NIFTY 50"),
+            other_runtime._kite_request(
+                account_monitor, "quote", "NSE:BANKNIFTY"
+            ),
+        )
+        starts.sort()
+        assert len(starts) == 2
+        assert starts[1] - starts[0] >= 1.0
+    finally:
+        for active_runtime in (runtime, other_runtime):
+            for lane in tuple(active_runtime._kite_request_lanes.values()):
+                await active_runtime._stop_kite_request_lane(lane)
+            active_runtime._kite_request_lanes.clear()
+
+
+@pytest.mark.asyncio
+async def test_publisher_quote_429_records_shared_cooldown_without_retry(monkeypatch):
+    class NetworkException(Exception):
+        code = 429
+
+    runtime, db, _kite, _account_settings = _build_simulator(monkeypatch, "monitor")
+
+    class _RateLimitedKite:
+        def __init__(self):
+            self.calls = []
+
+        def quote(self, instrument):
+            self.calls.append(instrument)
+            raise NetworkException("Too many requests")
+
+    kite = _RateLimitedKite()
+    try:
+        with pytest.raises(NetworkException):
+            await runtime.read_publisher_quote(
+                "publisher-429-key", kite, "NSE:NIFTY 50"
+            )
+
+        assert kite.calls == ["NSE:NIFTY 50"]
+        limit = db.order_execution_request_limits.rows[0]
+        assert limit["backoff_seconds"] == 30
+        assert limit["blocked_until"] > datetime.now(timezone.utc)
+    finally:
+        for lane in tuple(runtime._kite_request_lanes.values()):
+            await runtime._stop_kite_request_lane(lane)
+        runtime._kite_request_lanes.clear()
 
 
 @pytest.mark.asyncio

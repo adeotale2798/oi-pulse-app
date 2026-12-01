@@ -144,7 +144,7 @@ Razorpay webhook signatures, not browser redirects, change paid entitlements.
 ## Data flow (OI)
 
 1. Tracker, if NSE session open (or `FORCE_ALWAYS_POLL`), calls `KiteService.get_snapshot` per enabled desk id.
-2. Quote index (`NSE:NIFTY 50` etc.), round ATM by `step`, quote CE/PE tokens, store `oi` per strike.
+2. Quote index (`NSE:NIFTY 50` etc.), round ATM by `step`, quote CE/PE tokens, store `oi` per strike. Publisher and Order Execution quote reads share one per-API-key request queue; concurrent same-client requests can batch up to Kite's 500-instrument limit, and 429 cooldowns are shared.
 3. Frontend polls change windows; does not call Kite.
 
 ## External integrations

@@ -31,6 +31,7 @@ from order_execution import (
     recognized_index_option,
     safe_exit_quantity,
 )
+from kite_quote_scheduler import is_kite_rate_limited as _is_kite_rate_limited
 from market_hours import is_trading_day, now_ist, session_display_bounds
 
 logger = logging.getLogger(__name__)
@@ -50,22 +51,14 @@ KITE_RATE_LIMIT_STATUS_MESSAGE = (
 )
 KITE_GENERAL_REQUEST_INTERVAL_SECONDS = 0.11
 KITE_QUOTE_REQUEST_INTERVAL_SECONDS = 1.05
+KITE_QUOTE_BATCH_WINDOW_SECONDS = 0.02
+KITE_QUOTE_MAX_INSTRUMENTS = 500
 KITE_ORDER_ACTIONS_PER_MINUTE = 300
 KITE_ORDER_ACTION_WINDOW_SECONDS = 60.0
 KITE_REQUEST_QUEUE_MAX_SIZE = 256
 KITE_REQUEST_LANE_LEASE_SECONDS = 10
 ORDER_UPDATE_BATCH_WINDOW_SECONDS = 0.08
 KITE_ORDER_ACTION_METHODS = frozenset({"place_order", "modify_order", "cancel_order"})
-
-
-def _is_kite_rate_limited(exc: BaseException) -> bool:
-    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-    if str(status_code) == "429":
-        return True
-    return (
-        type(exc).__name__.casefold() == "networkexception"
-        and "too many requests" in str(exc).casefold()
-    )
 
 
 def _next_rate_limit_cooldown(previous_seconds: int) -> int:
@@ -194,6 +187,7 @@ class _KiteRequestLane:
         default_factory=lambda: asyncio.Queue(maxsize=KITE_REQUEST_QUEUE_MAX_SIZE)
     )
     worker: asyncio.Task | None = None
+    pending_requests: deque[_KiteRequest] = field(default_factory=deque)
     last_general_request_at: float = 0.0
     last_quote_request_at: float = 0.0
     blocked_until: float = 0.0
@@ -212,7 +206,7 @@ class _KitePlacementRateLimitError(Exception):
 
 
 class OrderExecutionRuntime:
-    """Runs account-specific broker streams outside browser request lifetimes."""
+    """Runs broker streams and shared per-API-key Kite REST request queues."""
 
     def __init__(
         self,
@@ -243,6 +237,7 @@ class OrderExecutionRuntime:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._monitors: dict[str, _AccountMonitor] = {}
         self._kite_request_lanes: dict[str, _KiteRequestLane] = {}
+        self._publisher_api_key_hashes: set[str] = set()
         self._connection_slots: dict[str, tuple[str, int]] = {}
         self._sync_locks: dict[str, asyncio.Lock] = {}
         self._account_instrument_rows: dict[
@@ -605,6 +600,8 @@ class OrderExecutionRuntime:
         self, monitor: _AccountMonitor
     ) -> None:
         key_hash = self._kite_api_key_hash(monitor)
+        if key_hash in self._publisher_api_key_hashes:
+            return
         if any(
             self._kite_api_key_hash(active) == key_hash
             for active in self._monitors.values()
@@ -622,6 +619,11 @@ class OrderExecutionRuntime:
                 await lane.worker
             except asyncio.CancelledError:
                 pass
+        while lane.pending_requests:
+            request = lane.pending_requests.popleft()
+            if not request.future.done():
+                request.future.cancel()
+            lane.queue.task_done()
         while not lane.queue.empty():
             request = lane.queue.get_nowait()
             if not request.future.done():
@@ -685,6 +687,33 @@ class OrderExecutionRuntime:
         )
         return await self._queue_kite_request(
             audit_context, method, (), {}, report_rate_limit_status=False
+        )
+
+    async def read_publisher_quote(
+        self,
+        api_key: str,
+        kite: Any,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        """Queue publisher market-data quotes on the same API-key lane as execution."""
+        if self._stopping:
+            raise RuntimeError("Shared Kite request runtime is stopping")
+        api_key = str(api_key or getattr(kite, "api_key", "") or "").strip()
+        if not api_key:
+            raise ValueError("Publisher Kite API key is required for quote pacing")
+        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        self._publisher_api_key_hashes.add(key_hash)
+        quote_context = _AuditKiteRequestContext(
+            owner_id=f"publisher:{key_hash[:12]}",
+            context={"api_key": api_key, "kite": kite},
+        )
+        return await self._queue_kite_request(
+            quote_context,
+            "quote",
+            args,
+            kwargs,
+            report_rate_limit_status=False,
         )
 
     async def _queue_kite_request(
@@ -893,55 +922,179 @@ class OrderExecutionRuntime:
 
     async def _run_kite_request_queue(self, lane: _KiteRequestLane) -> None:
         while True:
-            request = await lane.queue.get()
+            request = (
+                lane.pending_requests.popleft()
+                if lane.pending_requests
+                else await lane.queue.get()
+            )
+            batch = [request]
             try:
                 if request.future.cancelled():
                     continue
-                await self._wait_for_kite_request_slot(lane, request.method)
-                if request.future.cancelled():
+                if request.method == "quote":
+                    batch = await self._collect_quote_batch(lane, request)
+                active = [queued for queued in batch if not queued.future.cancelled()]
+                if not active:
                     continue
+                await self._wait_for_kite_request_slot(lane, active[0].method)
                 reserved_at = await self._reserve_shared_kite_request_slot(
-                    request.monitor, request.method
+                    active[0].monitor, active[0].method
                 )
                 delay = (reserved_at - datetime.now(timezone.utc)).total_seconds()
                 if delay > 0:
                     await asyncio.sleep(delay)
-                if request.future.cancelled():
+                active = [queued for queued in batch if not queued.future.cancelled()]
+                if not active:
                     continue
                 try:
-                    kite = request.monitor.context["kite"]
-                    result = await asyncio.to_thread(
-                        getattr(kite, request.method),
-                        *request.args,
-                        **request.kwargs,
-                    )
+                    kite = active[0].monitor.context["kite"]
+                    if len(active) > 1:
+                        result = await asyncio.to_thread(
+                            kite.quote, self._merged_quote_instruments(active)
+                        )
+                    else:
+                        queued = active[0]
+                        result = await asyncio.to_thread(
+                            getattr(kite, queued.method),
+                            *queued.args,
+                            **queued.kwargs,
+                        )
                 except Exception as exc:
                     if _is_kite_rate_limited(exc):
                         try:
                             await self._record_kite_rate_limit(
                                 lane,
-                                request.monitor,
-                                report_status=request.report_rate_limit_status,
+                                active[0].monitor,
+                                report_status=any(
+                                    queued.report_rate_limit_status
+                                    for queued in active
+                                ),
                             )
                         except Exception:
                             logger.exception(
                                 "Could not persist Kite rate-limit status for account %s",
-                                request.monitor.owner_id,
+                                active[0].monitor.owner_id,
                             )
-                    if not request.future.done():
-                        request.future.set_exception(exc)
+                    for queued in active:
+                        if not queued.future.done():
+                            queued.future.set_exception(exc)
                 else:
-                    if not request.future.done():
-                        request.future.set_result(result)
+                    if len(active) > 1:
+                        for queued in active:
+                            if not queued.future.done():
+                                queued.future.set_result(
+                                    self._quote_result_for_request(result, queued)
+                                )
+                    elif not active[0].future.done():
+                        active[0].future.set_result(result)
             except asyncio.CancelledError:
-                if not request.future.done():
-                    request.future.cancel()
+                for queued in batch:
+                    if not queued.future.done():
+                        queued.future.cancel()
                 raise
             except Exception as exc:
-                if not request.future.done():
-                    request.future.set_exception(exc)
+                for queued in batch:
+                    if not queued.future.done():
+                        queued.future.set_exception(exc)
             finally:
+                for _ in batch:
+                    lane.queue.task_done()
+
+    @staticmethod
+    def _quote_request_instruments(request: _KiteRequest) -> tuple[list[str | int], str] | None:
+        if request.method != "quote" or request.kwargs or len(request.args) != 1:
+            return None
+        value = request.args[0]
+        if isinstance(value, str):
+            instruments: list[str | int] = [value]
+        elif isinstance(value, int) and not isinstance(value, bool):
+            instruments = [value]
+        elif isinstance(value, (list, tuple)) and value:
+            instruments = list(value)
+        else:
+            return None
+        if all(isinstance(item, str) for item in instruments):
+            return instruments, "symbol"
+        if all(isinstance(item, int) and not isinstance(item, bool) for item in instruments):
+            return instruments, "token"
+        return None
+
+    @classmethod
+    def _can_batch_quote_requests(
+        cls,
+        first: _KiteRequest,
+        candidate: _KiteRequest,
+        existing_keys: set[str],
+    ) -> bool:
+        first_data = cls._quote_request_instruments(first)
+        candidate_data = cls._quote_request_instruments(candidate)
+        if not first_data or not candidate_data:
+            return False
+        if first_data[1] != candidate_data[1]:
+            return False
+        if first.monitor.context.get("kite") is not candidate.monitor.context.get("kite"):
+            return False
+        if first.monitor.owner_id != candidate.monitor.owner_id:
+            return False
+        if first.report_rate_limit_status != candidate.report_rate_limit_status:
+            return False
+        combined = existing_keys | {str(item) for item in candidate_data[0]}
+        return len(combined) <= KITE_QUOTE_MAX_INSTRUMENTS
+
+    async def _collect_quote_batch(
+        self, lane: _KiteRequestLane, first: _KiteRequest
+    ) -> list[_KiteRequest]:
+        """Combine compatible concurrent reads while keeping each caller's result shape."""
+        first_data = self._quote_request_instruments(first)
+        if not first_data:
+            return [first]
+        await asyncio.sleep(KITE_QUOTE_BATCH_WINDOW_SECONDS)
+        batch = [first]
+        keys = {str(item) for item in first_data[0]}
+        while True:
+            try:
+                candidate = lane.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if candidate.future.cancelled():
                 lane.queue.task_done()
+                continue
+            if self._can_batch_quote_requests(first, candidate, keys):
+                candidate_data = self._quote_request_instruments(candidate)
+                if candidate_data:
+                    batch.append(candidate)
+                    keys.update(str(item) for item in candidate_data[0])
+            else:
+                lane.pending_requests.append(candidate)
+                break
+        return batch
+
+    @classmethod
+    def _merged_quote_instruments(cls, requests: list[_KiteRequest]) -> list[str | int]:
+        merged: list[str | int] = []
+        seen: set[str] = set()
+        for request in requests:
+            data = cls._quote_request_instruments(request)
+            if not data:
+                raise ValueError("Kite quote request cannot be combined")
+            for instrument in data[0]:
+                key = str(instrument)
+                if key not in seen:
+                    seen.add(key)
+                    merged.append(instrument)
+        return merged
+
+    @classmethod
+    def _quote_result_for_request(
+        cls, result: Any, request: _KiteRequest
+    ) -> dict[Any, Any]:
+        if not isinstance(result, Mapping):
+            raise TypeError("Kite quote batch returned a non-mapping response")
+        data = cls._quote_request_instruments(request)
+        if not data:
+            raise ValueError("Kite quote request cannot be split from a batch")
+        requested = {str(item) for item in data[0]}
+        return {key: value for key, value in result.items() if str(key) in requested}
 
     async def _wait_for_kite_request_slot(
         self,

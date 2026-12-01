@@ -141,6 +141,7 @@ def _local_dev_member_account_emails():
 client = None
 db = None
 order_execution_runtime = None
+publisher_quote_runtime = None
 order_execution_runtime_error = None
 
 _docs_enabled = os.environ.get("API_DOCS_ENABLED", "false").strip().lower() == "true"
@@ -13128,7 +13129,7 @@ async def _boot_rest():
     global straddle_sampler_task, poll_watchdog_task, journal_eod_task, member_alert_cleanup_task
     global market_intel_task, market_intel_stop, adr_task, adr_stop, event_calendar_task
     global order_execution_audit_cleanup_task
-    global order_execution_runtime, order_execution_runtime_error
+    global order_execution_runtime, publisher_quote_runtime, order_execution_runtime_error
     await _ensure_mongo_indexes()
     try:
         await _ensure_order_execution_indexes()
@@ -13136,6 +13137,20 @@ async def _boot_rest():
     except Exception as exc:
         order_execution_runtime_error = "Order Execution MongoDB indexes could not be verified"
         logger.exception("Order Execution indexes unavailable; runtime will remain disabled")
+    from order_execution_runtime import OrderExecutionRuntime
+    from oi_service import INDEX_CONFIG
+
+    publisher_quote_runtime = OrderExecutionRuntime(
+        db=db,
+        account_provider=_order_execution_account_context,
+        settings_provider=_load_order_execution_settings,
+        instrument_provider=lambda: tracker.kite_service.instrument_rows()
+        if tracker and tracker.kite_service
+        else [],
+        index_config_provider=lambda: INDEX_CONFIG,
+        live_gate=_order_execution_live_is_armed,
+    )
+    tracker.set_kite_quote_requester(publisher_quote_runtime.read_publisher_quote)
     try:
         await asyncio.wait_for(tracker.load_credentials(), timeout=20)
     except Exception as e:
@@ -13145,20 +13160,9 @@ async def _boot_rest():
     except Exception as e:
         logger.warning("load_settings on startup: %s", e)
     await tracker.start()
-    from order_execution_runtime import OrderExecutionRuntime
-    from oi_service import INDEX_CONFIG
 
     if order_execution_runtime_error is None:
-        order_execution_runtime = OrderExecutionRuntime(
-            db=db,
-            account_provider=_order_execution_account_context,
-            settings_provider=_load_order_execution_settings,
-            instrument_provider=lambda: tracker.kite_service.instrument_rows()
-            if tracker and tracker.kite_service
-            else [],
-            index_config_provider=lambda: INDEX_CONFIG,
-            live_gate=_order_execution_live_is_armed,
-        )
+        order_execution_runtime = publisher_quote_runtime
         await order_execution_runtime.start()
     try:
         import cas_bridge
@@ -13217,6 +13221,14 @@ async def _shutdown():
             await order_execution_runtime.stop()
         except Exception:
             logger.exception("Could not stop Order Execution runtime")
+    if (
+        publisher_quote_runtime is not None
+        and publisher_quote_runtime is not order_execution_runtime
+    ):
+        try:
+            await publisher_quote_runtime.stop()
+        except Exception:
+            logger.exception("Could not stop publisher Kite quote queue")
     try:
         if tracker:
             await tracker.stop()

@@ -1,5 +1,13 @@
 # Changelog
 
+## V24.72 — 2026-12-01
+
+Keep the Next Holiday dashboard tile the same compact height as its neighboring tiles by moving the long-weekend label inline with the holiday name. Preserve the full “extra theta” hint in the tile tooltip.
+
+## V24.71 — 2026-12-01
+
+Route publisher and Order Execution Kite quote reads through one per-API-key queue, coalesce concurrent same-client requests up to Kite's 500-instrument limit, and share the existing 429 cooldown. A rate-limited index quote no longer triggers an immediate retry by instrument token; ordinary non-429 token fallback is preserved.
+
 ## V24.70 — 2026-12-01
 
 Give each Auto RM protective-stop submission a fresh Kite tag while retaining contract-scoped recovery. A rate-limit retry can no longer mistake an older cancelled stop for the new order; live execution behavior is unchanged outside this retry reconciliation.

@@ -52,6 +52,9 @@ export default function HolidayBadge({ onOpenCalendar, open, onOpenChange }) {
       : info.status === "tomorrow"
         ? "TOMORROW"
         : `in ${info.daysAway} days`;
+  const title = info
+    ? `${info.name} — ${formatDatePretty(info.date)}${info.longWeekend ? " · Long weekend · extra theta" : ""}`
+    : "Upcoming NSE holidays";
 
   return (
     <div className={`relative w-full h-full overflow-visible ${open ? "z-40" : "z-10"}`} data-testid="holiday-badge-wrap">
@@ -68,7 +71,7 @@ export default function HolidayBadge({ onOpenCalendar, open, onOpenChange }) {
         }}
         data-testid="holiday-badge"
         className={`${tileBase} ${cls}`}
-        title={info ? `${info.name} — ${formatDatePretty(info.date)}` : "Upcoming NSE holidays"}
+        title={title}
         aria-haspopup="menu"
         aria-expanded={open}
       >
@@ -85,14 +88,17 @@ export default function HolidayBadge({ onOpenCalendar, open, onOpenChange }) {
             <div className="text-[12px] font-semibold font-mono-data leading-tight truncate" data-testid="holiday-badge-date">
               {formatDatePretty(info.date)}
             </div>
-            <div className="text-[11px] leading-tight truncate" data-testid="holiday-badge-name">
-              {info.name}
+            <div className="flex min-w-0 items-center gap-1 text-[11px] leading-tight" data-testid="holiday-badge-name">
+              <span className="min-w-0 truncate">{info.name}</span>
+              {info.longWeekend ? (
+                <span
+                  className="shrink-0 whitespace-nowrap rounded bg-amber-100 px-1 text-[8px] font-semibold uppercase text-amber-800"
+                  data-testid="holiday-long-weekend"
+                >
+                  Long weekend
+                </span>
+              ) : null}
             </div>
-            {info.longWeekend ? (
-              <div className="text-[10px] font-semibold text-amber-800 mt-0.5 truncate" data-testid="holiday-long-weekend">
-                Long weekend · extra theta
-              </div>
-            ) : null}
           </>
         ) : (
           <>

@@ -38,6 +38,7 @@ Primary database name comes from `DB_NAME` (env). Key collections:
 | `order_execution_states` | Current per-account broker connection and protection status, reconciliation summaries, counts, errors and latency. Unique index on `owner_id`; data is isolated by authenticated account. |
 | `order_execution_leases` | Expiring per-account runtime ownership lease, preventing duplicate KiteTicker monitors across application workers. Unique index on `owner_id`; lease values contain no broker credentials. |
 | `order_execution_connection_leases` | Expiring API-key-hash/slot leases. The engine allows at most two connections per shared API key, reserving Kite's third connection for an existing publisher integration. Unique compound index on `(api_key_hash, slot)`; raw API keys are not stored. |
+| `order_execution_request_limits` | Shared per-API-key Kite REST pacing and 429 cooldown state, including quote/general request slots and a short reservation lease. The document key is a SHA-256 API-key hash; raw API keys and access tokens are not stored. |
 | `order_execution_events` | Account-scoped settings audit, Kill Switch detections/actions and daily eligibility-check summaries, Auto RM protective-order outcomes and daily position-reconciliation summaries, runtime processing errors, and broker acknowledgements. Unique `event_key`, plus owner/time and owner/order indexes; attempt details are sanitized and contain no broker credentials. Repeated checks are aggregated per account/feature/order or position/IST day with latest outcome, last-attempt time, and evaluation count. The Admin daily execution audit reads these rows and adds no separate report or audit-specific collection. |
 | `order_execution_protections` | Per-account short-option-to-protective-SL mapping, quantities, trigger/limit, broker order ID, retry state and acknowledgement timestamps. Unique compound index on `(owner_id, tradingsymbol, product)` and an owner/order index. The daily Admin view reads same-day mappings and current Kite broker snapshots without creating another collection or persisting a report. |
 | `order_execution_stream_tokens` | Hashed, one-use account-scoped WebSocket credentials with a 60-second expiration; unique token hash and TTL index. The clear token exists only in the authenticated response and browser connection URL. |
@@ -78,6 +79,14 @@ compaction and deletion.
 | Constituents / events / holidays | Uploaded calendars & index members (`index_constituents`, `nse_events`, `nse_holidays`) — see [UPLOAD.md](./UPLOAD.md) for CSV columns and replace rules |
 
 Retention: OI / straddle samples default to **96 hours** so Friday’s session survives the weekend and Monday pre-open (`SNAPSHOT_RETENTION_HOURS` / `STRADDLE_RETENTION_HOURS`). Prune also floors at the previous trading day’s open. Weekend / holiday / pre-open APIs resolve `session_anchor_date` (last trading day) for history, straddle, and banners. After configured market close, OI polling stops; **GIFT Nifty** continues on its own schedule.
+
+Publisher OI, ticker, straddle, VIX/GIFT, and Order Execution REST quote reads
+share the Order Execution request queue and per-API-key cooldown. Concurrent
+quote reads using the same Kite client are combined when their instrument types
+match and the merged request stays within Kite's 500-instrument limit; existing
+per-index option-chain batches remain intact. Quote requests are paced at least
+1.05 seconds apart, and a 429 enters the shared bounded cooldown without an
+immediate token-based retry.
 
 Member journal entries, billing records, and audit events currently have no
 automatic expiry. A subscription lapse, refund, cancellation, or admin

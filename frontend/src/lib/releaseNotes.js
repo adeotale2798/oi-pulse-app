@@ -4,6 +4,26 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.72",
+    date: "2026-12-01",
+    user: [
+      "The Next Holiday tile now fits its long-weekend label inline with the holiday name, keeping the tile compact.",
+    ],
+    admin: [
+      "The full “Long weekend · extra theta” hint remains available in the tile tooltip; holiday data and calendar behavior are unchanged.",
+    ],
+  },
+  {
+    version: "24.71",
+    date: "2026-12-01",
+    user: [
+      "Kite quote reads are paced together to reduce avoidable rate-limit responses.",
+    ],
+    admin: [
+      "Publisher and Order Execution quote reads share per-API-key pacing, compatible requests can be batched, and a 429 does not trigger an immediate token fallback retry.",
+    ],
+  },
+  {
     version: "24.70",
     date: "2026-12-01",
     user: [
