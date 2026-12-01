@@ -1,5 +1,25 @@
 # Changelog
 
+## V24.70 — 2026-12-01
+
+Give each Auto RM protective-stop submission a fresh Kite tag while retaining contract-scoped recovery. A rate-limit retry can no longer mistake an older cancelled stop for the new order; live execution behavior is unchanged outside this retry reconciliation.
+
+## V24.69 — 2026-12-01
+
+Add a nine-case fake-broker runtime matrix for staged option-position adjustments: partial scale-in fills, further adds, small/medium/near-flat reductions, full close, smaller/same/larger reopen, another partial scale-in, and a second reduction. Verify the protective stop's basis and broker-confirmed quantity after each change. No live trading behavior changes.
+
+## V24.68 — 2026-12-01
+
+Expand isolated trade-adjustment regression coverage across partial close/reopen quantities, reversals through flat, and Auto RM stop-multiplier extremes. Verify protective quantity stays tied to the broker-confirmed short and leveraged margin usage does not inflate wallet capital; runtime trading behavior is unchanged.
+
+## V24.67 — 2026-12-01
+
+When an option short is closed and later reopened in the same contract, Auto RM now verifies exact-contract order fills against Kite's trade book and uses the reopened cycle's fill VWAP for its protective stop. Incomplete or ambiguous fill evidence is surfaced as DEGRADED without changing stops; normal positions without a verified flat/reopen continue to use Kite's net average.
+
+## V24.66 — 2026-12-01
+
+Queue and pace Order Execution Kite REST calls across backend workers sharing an API key, with a bounded 30–120 second shared cooldown after HTTP 429. Retry explicitly rate-limited orders only after checking Kite's order book; never blindly resubmit ambiguous placements. Batch WebSocket order-update bursts into one broker reconciliation, route today's audit reads through the same queue, exclude Auto RM-tagged stops from Kill Switch even if their mapping is missing, and show matching `OPEN PENDING` stops as pending rather than protected.
+
 ## V24.65 — 2026-11-30
 
 Move the OI change-alert threshold control beside the last-pulled timestamp in the chart header and keep both visible together on phone widths, removing the separate threshold-only row.

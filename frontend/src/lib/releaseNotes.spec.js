@@ -12,8 +12,13 @@ describe("release notes", () => {
     expect(RELEASE_NOTES.some((release) => release.version === version)).toBe(true);
   });
 
-  it("includes the current release note for the OI alert threshold layout", () => {
+  it("includes the current release note for reopened Auto RM positions", () => {
     expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
-    expect(RELEASE_NOTES[0].user.join(" ")).toContain("threshold");
+    expect(RELEASE_NOTES[0].user.join(" ")).toContain("closed and reopened");
+  });
+
+  it("retains the V24.66 Kite rate-limiting note", () => {
+    const queueRelease = RELEASE_NOTES.find((release) => release.version === "24.66");
+    expect(queueRelease.user.join(" ")).toContain("rate-limits");
   });
 });

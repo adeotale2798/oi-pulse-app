@@ -255,6 +255,29 @@ trades, and positions were read successfully; use the last successful
 reconciliation timestamp and current degradation/error state before relying on
 protection.
 
+All Order Execution Kite REST calls use a bounded FIFO request queue keyed by a
+hash of the Kite API key. MongoDB-backed reservations coordinate request pacing
+across backend workers that share that key: calls are spaced by at least 110 ms,
+quotes by at least 1.05 seconds, and order actions are capped at 300 per minute.
+The in-process queue holds at most 256 requests; duplicate pending order updates
+and short WebSocket bursts are coalesced into one authoritative broker snapshot
+per account. Today's Admin audit order/trade reads use this same queue, so
+opening or refreshing the audit does not bypass pacing.
+These limits leave headroom below Kite's published per-key request ceilings, but
+other app features or external clients using the same API key still consume the
+broker's shared quota.
+
+After Kite returns HTTP 429, the account monitor keeps protection DEGRADED and
+the shared request lane pauses for 30 seconds. Repeated 429s double the delay up
+to 120 seconds; a successful full reconciliation clears an expired cooldown.
+For order placement only, an explicit 429 can be retried up to three total
+attempts, and only after the queued order-book read confirms that no order with
+the same tag and details exists. An order found in the book is adopted instead
+of resubmitted. Auto RM assigns a fresh tag to each stop submission while
+retaining a contract-scoped prefix for recovery, so a prior stop cannot satisfy
+a new attempt's order-book check. Timeouts and lost acknowledgements remain
+ambiguous and are never blindly retried.
+
 ## Daily Admin audit
 
 The Admin menu's **Daily execution audit** page is a read-only, one-IST-day
@@ -306,7 +329,9 @@ enabled-index, order-type, exemption, optional session-window, and ATM-distance
 rules; global Admin limits and coverage are intersected with the account's
 preferences. If Kite's instrument row has no `name`, the configured index
 prefix is used only to identify the underlying; strike, expiry, and option type
-remain sourced from instrument metadata.
+remain sourced from instrument metadata. Orders carrying Auto RM's reserved
+`SLZRM` tag are always skipped before eligibility checks, even if a protection
+mapping is missing or stale; Kill Switch never cancels Auto RM protective stops.
 
 Monitor-only records a qualifying event and makes no broker changes. In Live
 mode, the runtime distinguishes opening exposure from a BUY that only closes a
@@ -327,13 +352,29 @@ pending SELL quantities are displayed separately and are not stops until
 broker positions reflect their fills.
 
 For each eligible short option, the BUY stop trigger is
-`broker average sell price × account multiplier + additional premium`, rounded
-down to the instrument tick. The stop limit is above the trigger by the
-configured tick offset. When a scale-in changes the broker's average price or
-net quantity, the runtime marks the old stop for replacement, cancels and
-confirms it, re-reads positions/trades, recalculates from the broker's current
-average and quantity, and only then submits a replacement. A stop trigger does
-not guarantee execution or a fill.
+`average sell price × account multiplier + additional premium`, rounded down
+to the instrument tick. The stop limit is above the trigger by the configured
+tick offset. Normally the average comes from Kite's net position. If the
+current-day fills for the exact exchange, symbol, and product prove a flat
+position followed by a reopened short, Auto RM instead replays those fills and
+uses the verified VWAP of the active short cycle. It requires the order book's
+filled quantities to match the trade book and stable, unambiguous fill ordering.
+This keeps a previous short cycle's average from affecting a reopened position;
+without a confirmed flat boundary, ordinary scale-ins and reductions continue
+to use Kite's net average.
+
+If cycle evidence is incomplete or ambiguous, Auto RM marks the position
+`DEGRADED` and does not submit or cancel a stop. If verified cycle VWAP differs
+from Kite's average, it prices from that VWAP and surfaces the discrepancy as
+`DEGRADED` for review. When a scale-in or quantity change requires replacing a
+stop, the runtime marks the old stop for replacement, cancels and confirms it,
+re-reads positions/orders/trades, recalculates the basis and quantity, and only
+then submits a replacement. A stop trigger does not guarantee execution or a
+fill.
+If Kite reports a matching stop as `OPEN PENDING`, Auto RM retains the order
+without duplicating or cancelling it and reports `PENDING` until broker
+confirmation; a changed quantity or trigger still follows the existing
+cancel-confirm-refresh-resize path.
 
 Protective DAY-order changes are deferred outside the NSE F&O session. An
 expired DAY stop can be reconciled in the next session; a manually cancelled
@@ -390,9 +431,19 @@ The end-to-end tests replace both KiteConnect and KiteTicker with deterministic
 fakes and use in-memory collections. They cover partial-fill Kill Switch
 cancellation and confirmed square-off, failed cancellation, ambiguous
 square-off acknowledgement without retry, Auto RM stop sizing/pricing and
-overlapping scale-ins, stale/malformed broker snapshots, duplicate prevention
-after reconnect, monitor-only and closed-Live-gate behavior, and stream
-connection failure. No credentials, real broker connection, or real order are
-used. These tests verify application
-behavior; they do not replace production Kite/IP-whitelist/postback operational
-verification described above.
+overlapping scale-ins, verified flat-to-reopen cycle VWAP and stop replacement
+after a fresh broker snapshot, varied reopen sizes, a reversal through flat
+with a new short-cycle VWAP, and stop multipliers at the supported low, default,
+and high settings while keeping stop quantity equal to broker-confirmed net
+short quantity. A nine-case multi-stage runtime matrix applies partial scale-in
+fills, another add, small/medium/near-flat reductions, full closure, smaller/
+same/larger reopen sizes, a further partial add, and another reduction; every
+stage checks the reconciled stop basis, active stop count, and protected
+quantity. They also cover fail-closed behavior for incomplete or ambiguous
+cycle fills, stale/malformed broker snapshots, duplicate prevention after
+reconnect, monitor-only and closed-Live-gate behavior, and stream connection
+failure. Separate account-equity tests vary utilized margin from zero to above
+wallet capital to ensure margin usage is not added to wallet value. No
+credentials, real broker connection, or real order are used. These tests verify
+application behavior; they do not replace production Kite/IP-whitelist/
+postback operational verification described above.

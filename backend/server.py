@@ -12588,11 +12588,14 @@ async def admin_order_execution_audit_today(
             snapshot["trades_error"] = snapshot["orders_error"]
         if context:
             snapshot["account_connected"] = True
-            kite = context["kite"]
             raw_orders = None
             raw_trades = None
             try:
-                raw_orders = await asyncio.to_thread(kite.orders)
+                if order_execution_runtime is None:
+                    raise RuntimeError("Order Execution broker request queue is unavailable")
+                raw_orders = await order_execution_runtime.read_audit_broker_method(
+                    current_owner_id, context, "orders"
+                )
                 if not isinstance(raw_orders, list):
                     raise TypeError("Kite order book response was not a list")
                 snapshot["orders_available"] = True
@@ -12600,7 +12603,11 @@ async def admin_order_execution_audit_today(
                 logger.exception("Could not read Admin Kite order book for execution audit")
                 snapshot["orders_error"] = "Kite order book could not be loaded."
             try:
-                raw_trades = await asyncio.to_thread(kite.trades)
+                if order_execution_runtime is None:
+                    raise RuntimeError("Order Execution broker request queue is unavailable")
+                raw_trades = await order_execution_runtime.read_audit_broker_method(
+                    current_owner_id, context, "trades"
+                )
                 if not isinstance(raw_trades, list):
                     raise TypeError("Kite trade book response was not a list")
                 snapshot["trades_available"] = True

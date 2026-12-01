@@ -657,7 +657,9 @@ async def test_new_runtime_instance_recovers_protection_mappings_by_account_scop
             "tag": tag,
             "tradingsymbol": "NIFTY-TEST",
             "exchange": "NFO",
+            "product": "NRML",
             "transaction_type": "BUY",
+            "order_type": "SL",
         })
 
     protection_collection = _ProtectionCollection(mappings)
@@ -909,6 +911,7 @@ async def test_auto_rm_refreshes_missing_bfo_metadata_from_the_account_kite_sess
         SimpleNamespace(
             order_execution_protections=protections,
             order_execution_accounts=_AccountCollection(),
+            order_execution_events=_AccountCollection(),
             order_execution_states=states,
         ),
         account_provider=lambda _owner: _async_value(None),
@@ -917,6 +920,12 @@ async def test_auto_rm_refreshes_missing_bfo_metadata_from_the_account_kite_sess
         index_config_provider=desk_index_config,
         live_gate=lambda _settings, _role: False,
     )
+
+    async def request_from_account_context(monitor, method, *args, **kwargs):
+        assert monitor.context["kite"] is account_kite
+        return getattr(account_kite, method)(*args, **kwargs)
+
+    runtime._kite_request = request_from_account_context
     settings = deepcopy(DEFAULT_ACCOUNT_SETTINGS)
     settings["auto_rm"]["enabled"] = True
     settings["auto_rm"]["adopt_existing_positions"] = True

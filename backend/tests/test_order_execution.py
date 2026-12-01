@@ -29,6 +29,7 @@ from order_execution import (
 from order_execution_runtime import (
     OrderExecutionRuntime,
     _AccountMonitor,
+    _next_rate_limit_cooldown,
     _order_update_for_source,
     runtime_error_message,
 )
@@ -59,6 +60,22 @@ def test_runtime_errors_show_actionable_safe_messages():
     assert runtime_error_message(ConnectionError("broker unavailable")) == (
         "Broker connection failed; reconnect Kite and retry."
     )
+
+    class NetworkException(Exception):
+        code = 429
+
+    rate_limit_message = runtime_error_message(NetworkException("Too many requests"))
+    assert "HTTP 429" in rate_limit_message
+    assert "DEGRADED" in rate_limit_message
+    assert "Too many requests" not in rate_limit_message
+    assert "HTTP 429" not in runtime_error_message(RuntimeError("Too many requests"))
+
+
+def test_kite_rate_limit_cooldown_is_bounded_and_exponential():
+    assert _next_rate_limit_cooldown(0) == 30
+    assert _next_rate_limit_cooldown(30) == 60
+    assert _next_rate_limit_cooldown(60) == 120
+    assert _next_rate_limit_cooldown(120) == 120
 
 
 def test_default_settings_separate_availability_from_activation():
@@ -290,7 +307,11 @@ def test_atm_math_and_kill_switch_eligibility_use_spot_and_config():
     [
         (-50, 30, -20, 0),
         (-50, 70, 20, 20),
+        (-325, 250, -75, 0),
+        (-325, 600, 275, 275),
+        (-100, 150, 50, 50),
         (50, 20, 70, 20),
+        (100, 100, 200, 100),
         (0, 40, 35, 35),
         (0, 10, -5, 0),
     ],
@@ -426,6 +447,33 @@ class _MemoryCollection:
         self.updates.append((query, update, upsert))
 
 
+class _MemoryKiteRequestLimits:
+    def __init__(self):
+        self.rows = {}
+
+    async def update_one(self, query, update, upsert=False):
+        key = query["_id"]
+        row = self.rows.get(key)
+        if row is None:
+            if not upsert:
+                return SimpleNamespace(matched_count=0)
+            row = {"_id": key}
+            self.rows[key] = row
+            for name, value in (update.get("$setOnInsert") or {}).items():
+                row[name] = deepcopy(value)
+        row.update(deepcopy(update.get("$set") or {}))
+        for name in (update.get("$unset") or {}):
+            row.pop(name, None)
+        return SimpleNamespace(matched_count=1)
+
+    async def find_one_and_update(self, query, update, return_document=None):
+        row = self.rows.get(query["_id"])
+        if row is None or row["lock_expires_at"] > query["lock_expires_at"]["$lte"]:
+            return None
+        row.update(deepcopy(update.get("$set") or {}))
+        return deepcopy(row)
+
+
 class _FakeKite:
     def __init__(self, history_status="OPEN", place_error=False):
         self.history_status = history_status
@@ -471,6 +519,7 @@ def _runtime_for_fake_kite(kite):
     db = SimpleNamespace(
         order_execution_protections=_MemoryCollection(),
         order_execution_events=_MemoryCollection(),
+        order_execution_request_limits=_MemoryKiteRequestLimits(),
     )
 
     async def account_provider(_owner):
@@ -588,6 +637,67 @@ def test_auto_rm_does_not_duplicate_a_matching_open_protective_order():
     assert result["status"] == "PROTECTED"
     assert kite.placed == []
     assert kite.cancelled == []
+
+
+def test_auto_rm_keeps_matching_open_pending_stop_without_claiming_protection():
+    kite = _FakeKite()
+    runtime, db, monitor = _runtime_for_fake_kite(kite)
+
+    result = asyncio.run(runtime._ensure_protective_order(
+        monitor,
+        {"tradingsymbol": "NIFTY-TEST", "exchange": "NFO", "product": "NRML"},
+        50,
+        19,
+        38,
+        38.05,
+        "SLZRMTEST",
+        {
+            "order_id": "sl-pending",
+            "status": "OPEN PENDING",
+            "quantity": 50,
+            "filled_quantity": 0,
+            "trigger_price": 38,
+            "variety": "regular",
+        },
+        {"retry_count": 0},
+        deepcopy(DEFAULT_ACCOUNT_SETTINGS["auto_rm"]),
+    ))
+
+    assert result["status"] == "PENDING"
+    assert "confirmation is still pending" in result["error"]
+    assert kite.placed == []
+    assert kite.cancelled == []
+    assert db.order_execution_protections.updates[-1][1]["$set"]["status"] == "PENDING"
+
+
+def test_auto_rm_resizes_changed_open_pending_stop_only_after_cancel_confirmation():
+    kite = _FakeKite()
+    runtime, db, monitor = _runtime_for_fake_kite(kite)
+
+    result = asyncio.run(runtime._ensure_protective_order(
+        monitor,
+        {"tradingsymbol": "NIFTY-TEST", "exchange": "NFO", "product": "NRML"},
+        75,
+        19,
+        38,
+        38.05,
+        "SLZRMTEST",
+        {
+            "order_id": "sl-pending",
+            "status": "OPEN PENDING",
+            "quantity": 50,
+            "pending_quantity": 50,
+            "trigger_price": 38,
+            "variety": "regular",
+        },
+        {"retry_count": 0},
+        deepcopy(DEFAULT_ACCOUNT_SETTINGS["auto_rm"]),
+    ))
+
+    assert result["status"] == "REJECTED"
+    assert result["error"] == "Broker has not confirmed protective-order cancellation"
+    assert kite.cancelled == [{"variety": "regular", "order_id": "sl-pending"}]
+    assert kite.placed == []
 
 
 def test_auto_rm_replaces_a_rejected_order_once_and_obeys_retry_bound():
@@ -810,6 +920,516 @@ def test_auto_rm_resizes_scale_in_from_reconciled_weighted_average():
     assert kite.placed[0]["price"] == 41.35
 
 
+def test_auto_rm_reconciles_reopened_cycle_basis_from_complete_fills():
+    runtime, _, _ = _runtime_for_fake_kite(_FakeKite())
+    position = {
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -325,
+        "average_price": 6.89,
+    }
+    orders = [
+        {
+            "order_id": "buy-close",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 520,
+        },
+        {
+            "order_id": "sell-reopen",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 325,
+        },
+    ]
+    trades = [
+        {
+            "trade_id": "trade-buy-close",
+            "order_id": "buy-close",
+            "exchange_timestamp": "2026-12-01T12:17:14+05:30",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "transaction_type": "BUY",
+            "quantity": 520,
+            "price": 11.35,
+        },
+        {
+            "trade_id": "trade-sell-reopen",
+            "order_id": "sell-reopen",
+            "exchange_timestamp": "2026-12-01T12:17:51+05:30",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "transaction_type": "SELL",
+            "quantity": 325,
+            "price": 9.05,
+        },
+    ]
+
+    basis = runtime._resolve_auto_rm_basis(
+        "member:one", position, trades, orders, 0.05, None
+    )
+
+    assert basis["status"] == "RECONCILED"
+    assert basis["average_sell_price"] == 9.05
+    assert basis["broker_average_sell_price"] == 6.89
+    assert basis["basis_source"] == "trade_fills_after_flat"
+    assert basis["basis_cycle_id"]
+    assert "differs from the verified reopened-cycle fill VWAP" in basis["warning"]
+    trigger, _ = protective_prices(basis["average_sell_price"], 2, 0, 0.05, 1)
+    assert trigger == 18.1
+
+
+def test_auto_rm_does_not_mix_fills_from_another_product():
+    runtime, _, _ = _runtime_for_fake_kite(_FakeKite())
+    position = {
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -325,
+        "average_price": 6.89,
+    }
+    orders = [{
+        "order_id": "mis-sell",
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "MIS",
+        "filled_quantity": 325,
+    }]
+    trades = [{
+        "trade_id": "mis-sell-fill",
+        "order_id": "mis-sell",
+        "exchange_timestamp": "2026-12-01T12:17:51+05:30",
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "MIS",
+        "transaction_type": "SELL",
+        "quantity": 325,
+        "price": 9.05,
+    }]
+
+    basis = runtime._resolve_auto_rm_basis(
+        "member:one", position, trades, orders, 0.05, None
+    )
+
+    assert basis["status"] == "BROKER_AVERAGE"
+    assert basis["average_sell_price"] == 6.89
+    assert basis["basis_source"] == "kite_net_average"
+
+
+@pytest.mark.parametrize("reopen_quantity", [325, 520, 600])
+def test_auto_rm_replays_reopen_smaller_same_and_larger_than_closed_cycle(
+    reopen_quantity,
+):
+    runtime, _, _ = _runtime_for_fake_kite(_FakeKite())
+    position = {
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -reopen_quantity,
+        "average_price": 9.05,
+    }
+    orders = [
+        {
+            "order_id": "buy-close",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 520,
+        },
+        {
+            "order_id": "sell-reopen",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": reopen_quantity,
+        },
+    ]
+    trades = [
+        {
+            "trade_id": "trade-buy-close",
+            "order_id": "buy-close",
+            "exchange_timestamp": "2026-12-01T12:17:14+05:30",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "transaction_type": "BUY",
+            "quantity": 520,
+            "price": 11.35,
+        },
+        {
+            "trade_id": "trade-sell-reopen",
+            "order_id": "sell-reopen",
+            "exchange_timestamp": "2026-12-01T12:17:51+05:30",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "transaction_type": "SELL",
+            "quantity": reopen_quantity,
+            "price": 9.05,
+        },
+    ]
+
+    basis = runtime._resolve_auto_rm_basis(
+        "member:one", position, trades, orders, 0.05, None
+    )
+
+    assert basis["status"] == "RECONCILED"
+    assert basis["average_sell_price"] == 9.05
+    assert basis["basis_fill_count"] == 1
+
+
+def test_auto_rm_uses_only_post_reversal_short_fills_as_new_basis():
+    runtime, _, _ = _runtime_for_fake_kite(_FakeKite())
+    position = {
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -325,
+        "average_price": 9.05,
+    }
+    fills = [
+        ("buy-reverse", "buy-reverse-fill", "BUY", 600, 11.35, "12:17:14"),
+        ("sell-reverse", "sell-reverse-fill", "SELL", 600, 9.05, "12:18:00"),
+    ]
+    orders = [{
+        "order_id": order_id,
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "filled_quantity": quantity,
+    } for order_id, _, _, quantity, _, _ in fills]
+    trades = [{
+        "trade_id": trade_id,
+        "order_id": order_id,
+        "exchange_timestamp": f"2026-12-01T{timestamp}+05:30",
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "transaction_type": side,
+        "quantity": quantity,
+        "price": price,
+    } for order_id, trade_id, side, quantity, price, timestamp in fills]
+
+    basis = runtime._resolve_auto_rm_basis(
+        "member:one", position, trades, orders, 0.05, None
+    )
+
+    assert basis["status"] == "RECONCILED"
+    assert basis["average_sell_price"] == 9.05
+    assert basis["basis_fill_count"] == 1
+
+
+def test_auto_rm_weights_opening_fills_after_reopen_and_partial_close():
+    runtime, _, _ = _runtime_for_fake_kite(_FakeKite())
+    position = {
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -360,
+        "average_price": 9.09,
+    }
+    fills = [
+        ("close", "close-fill", "BUY", 520, 11.35, "12:17:14"),
+        ("open-one", "open-fill-one", "SELL", 390, 9.05, "12:17:51"),
+        ("reduce", "reduce-fill", "BUY", 130, 10.00, "12:18:10"),
+        ("open-two", "open-fill-two", "SELL", 100, 9.20, "12:18:30"),
+    ]
+    orders = [{
+        "order_id": order_id,
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "filled_quantity": quantity,
+    } for order_id, _, _, quantity, _, _ in fills]
+    trades = [{
+        "trade_id": trade_id,
+        "order_id": order_id,
+        "exchange_timestamp": f"2026-12-01T{timestamp}+05:30",
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "transaction_type": side,
+        "quantity": quantity,
+        "price": price,
+    } for order_id, trade_id, side, quantity, price, timestamp in fills]
+
+    basis = runtime._resolve_auto_rm_basis(
+        "member:one", position, trades, orders, 0.05, None
+    )
+
+    assert basis["status"] == "RECONCILED"
+    assert basis["average_sell_price"] == pytest.approx(
+        ((260 * 9.05) + (100 * 9.20)) / 360
+    )
+    assert basis["basis_fill_count"] == 2
+
+
+@pytest.mark.parametrize("field", ["trade_id", "exchange_timestamp", "price"])
+def test_auto_rm_rejects_reopen_when_fill_identity_or_ordering_is_missing(
+    field
+):
+    runtime, _, _ = _runtime_for_fake_kite(_FakeKite())
+    position = {
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -325,
+        "average_price": 9.05,
+    }
+    orders = [
+        {
+            "order_id": "buy-close",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 520,
+        },
+        {
+            "order_id": "sell-reopen",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 325,
+        },
+    ]
+    trades = [
+        {
+            "trade_id": "trade-buy-close",
+            "order_id": "buy-close",
+            "exchange_timestamp": "2026-12-01T12:17:14+05:30",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "transaction_type": "BUY",
+            "quantity": 520,
+            "price": 11.35,
+        },
+        {
+            "trade_id": "trade-sell-reopen",
+            "order_id": "sell-reopen",
+            "exchange_timestamp": "2026-12-01T12:17:51+05:30",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "transaction_type": "SELL",
+            "quantity": 325,
+            "price": 9.05,
+        },
+    ]
+    trades[-1].pop(field)
+
+    basis = runtime._resolve_auto_rm_basis(
+        "member:one", position, trades, orders, 0.05, None
+    )
+
+    assert basis["status"] == "DEGRADED"
+
+
+def test_auto_rm_rejects_opposing_fills_with_ambiguous_same_timestamp():
+    runtime, _, _ = _runtime_for_fake_kite(_FakeKite())
+    position = {
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -325,
+        "average_price": 9.05,
+    }
+    timestamp = "2026-12-01T12:17:14+05:30"
+    orders = [
+        {
+            "order_id": order_id,
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": quantity,
+        }
+        for order_id, quantity in (("buy-close", 520), ("sell-reopen", 325))
+    ]
+    trades = [
+        {
+            "trade_id": trade_id,
+            "order_id": order_id,
+            "exchange_timestamp": timestamp,
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "transaction_type": side,
+            "quantity": quantity,
+            "price": price,
+        }
+        for trade_id, order_id, side, quantity, price in (
+            ("trade-buy-close", "buy-close", "BUY", 520, 11.35),
+            ("trade-sell-reopen", "sell-reopen", "SELL", 325, 9.05),
+        )
+    ]
+
+    basis = runtime._resolve_auto_rm_basis(
+        "member:one", position, trades, orders, 0.05, None
+    )
+
+    assert basis["status"] == "DEGRADED"
+    assert "share a timestamp" in basis["error"]
+
+
+def test_auto_rm_rejects_reopen_basis_when_trade_book_is_incomplete():
+    runtime, _, _ = _runtime_for_fake_kite(_FakeKite())
+    position = {
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -325,
+        "average_price": 6.89,
+    }
+    orders = [
+        {
+            "order_id": "buy-close",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 520,
+        },
+        {
+            "order_id": "sell-reopen",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 325,
+        },
+    ]
+    trades = [{
+        "trade_id": "trade-buy-close",
+        "order_id": "buy-close",
+        "exchange_timestamp": "2026-12-01T12:17:14+05:30",
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "transaction_type": "BUY",
+        "quantity": 520,
+        "price": 11.35,
+    }]
+
+    basis = runtime._resolve_auto_rm_basis(
+        "member:one", position, trades, orders, 0.05, None
+    )
+
+    assert basis["status"] == "DEGRADED"
+    assert "filled quantities do not match" in basis["error"]
+
+
+def test_auto_rm_does_not_change_stops_when_reopen_fills_are_incomplete():
+    kite = _FakeKite()
+    runtime, db, monitor = _runtime_for_fake_kite(kite)
+    instrument = {
+        "exchange": "NFO",
+        "segment": "NFO-OPT",
+        "name": "NIFTY",
+        "tradingsymbol": "NIFTY-TEST",
+        "instrument_type": "PE",
+        "strike": 22000,
+        "instrument_token": 123,
+        "expiry": "2026-12-31",
+        "tick_size": 0.05,
+    }
+    runtime.instrument_provider = lambda: [instrument]
+    runtime.index_config_provider = lambda: {
+        "NIFTY": {
+            "name": "NIFTY",
+            "quote_kind": "index",
+            "exchange": "NFO",
+            "segment": "NFO-OPT",
+        }
+    }
+    runtime._instrument_map_cache = None
+    settings = deepcopy(DEFAULT_ACCOUNT_SETTINGS)
+    settings["auto_rm"]["enabled"] = True
+    settings["auto_rm"]["mode"] = "live"
+    settings["auto_rm"]["adopt_existing_positions"] = True
+    monitor.account_settings = settings
+    monitor.role = "member"
+    runtime.live_gate = lambda _settings, _role: True
+
+    async def empty_protections(_length):
+        return []
+
+    async def no_account(_query, _projection):
+        return None
+
+    class _Cursor:
+        async def to_list(self, length):
+            return await empty_protections(length)
+
+    db.order_execution_protections.find = lambda *_args, **_kwargs: _Cursor()
+    db.order_execution_accounts = SimpleNamespace(find_one=no_account)
+    db.order_execution_states = _MemoryCollection()
+    ensure_calls = []
+
+    async def ensure_protective_order(*args, **kwargs):
+        ensure_calls.append((args, kwargs))
+        return {"status": "PROTECTED", "broker_order_id": "unexpected"}
+
+    async def publish(*_args, **_kwargs):
+        return None
+
+    runtime._ensure_protective_order = ensure_protective_order
+    runtime._publish = publish
+    orders = [
+        {
+            "order_id": "buy-close",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 520,
+            "status": "COMPLETE",
+            "transaction_type": "BUY",
+        },
+        {
+            "order_id": "sell-reopen",
+            "exchange": "NFO",
+            "tradingsymbol": "NIFTY-TEST",
+            "product": "NRML",
+            "filled_quantity": 325,
+            "status": "COMPLETE",
+            "transaction_type": "SELL",
+        },
+    ]
+    trades = [{
+        "trade_id": "trade-buy-close",
+        "order_id": "buy-close",
+        "exchange_timestamp": "2026-12-01T12:17:14+05:30",
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "transaction_type": "BUY",
+        "quantity": 520,
+        "price": 11.35,
+    }]
+    positions = [{
+        "exchange": "NFO",
+        "tradingsymbol": "NIFTY-TEST",
+        "product": "NRML",
+        "quantity": -325,
+        "average_price": 6.89,
+    }]
+
+    asyncio.run(runtime._reconcile_auto_rm(
+        monitor, positions, trades, orders, DEFAULT_GLOBAL_SETTINGS
+    ))
+
+    reconciled = db.order_execution_states.updates[-1][1]["$set"][
+        "features.auto_rm.positions"
+    ]
+    assert reconciled[0]["status"] == "DEGRADED"
+    assert "filled quantities do not match" in reconciled[0]["error"]
+    assert ensure_calls == []
+    assert kite.placed == []
+    assert kite.cancelled == []
+
+
 def test_auto_rm_does_not_replace_an_expired_day_stop_after_market_close():
     kite = _FakeKite()
     runtime, db, monitor = _runtime_for_fake_kite(kite)
@@ -944,6 +1564,7 @@ def test_auto_rm_pauses_on_manual_stop_cancellation_until_explicit_resume_or_fla
         "order_id": "sl-old",
         "tradingsymbol": "NIFTY-TEST",
         "exchange": "NFO",
+        "product": "NRML",
         "transaction_type": "BUY",
         "order_type": "SL",
         "status": "CANCELLED",

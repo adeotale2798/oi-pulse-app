@@ -1,3 +1,5 @@
+import pytest
+
 from account_equity import (
     attach_live_funds,
     booked_pct,
@@ -9,17 +11,18 @@ from account_equity import (
 from trade_journal import apply_snapshot, month_stats, period_stats, snapshot_from_positions
 
 
-def test_wallet_is_opening_not_span_or_leftover():
-    """15L in the wallet, 20L SPAN on a leveraged book → base stays 15L."""
+@pytest.mark.parametrize("utilised_debits", [0, 500_000, 20_000_000])
+def test_wallet_is_opening_not_span_or_leftover(utilised_debits):
+    """SPAN usage does not inflate wallet capital, at any tested level."""
     book = total_trading_equity({
         "net": 500_000,
         "cash": 500_000,
-        "utilised_debits": 2_000_000,
+        "utilised_debits": utilised_debits,
         "opening_balance": 1_500_000,
     })
     assert book["total"] == 1_500_000
     assert book["available"] == 500_000
-    assert book["utilised"] == 2_000_000
+    assert book["utilised"] == utilised_debits
     assert booked_pct(1500, book["total"]) == 0.1
 
 
