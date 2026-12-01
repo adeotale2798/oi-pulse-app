@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, List, Any
 
+from kite_quote_scheduler import is_kite_rate_limited
 from universe import desk_index_config, infer_strike_step, nearest_fut_quote_symbol
 
 logger = logging.getLogger(__name__)
@@ -186,6 +187,9 @@ class KiteService:
             q = self.kite.quote(key)
             blob = self._quote_blob(q, key)
         except Exception as e:
+            if is_kite_rate_limited(e):
+                logger.warning("quote %s was rate-limited; skipping token fallback", key)
+                raise
             logger.warning("quote %s failed (%s); trying instrument token", key, e)
         if not blob:
             ts = key.split(":")[-1]

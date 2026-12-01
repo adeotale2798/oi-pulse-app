@@ -4,6 +4,81 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.72",
+    date: "2026-12-01",
+    user: [
+      "The Next Holiday tile now fits its long-weekend label inline with the holiday name, keeping the tile compact.",
+    ],
+    admin: [
+      "The full “Long weekend · extra theta” hint remains available in the tile tooltip; holiday data and calendar behavior are unchanged.",
+    ],
+  },
+  {
+    version: "24.71",
+    date: "2026-12-01",
+    user: [
+      "Kite quote reads are paced together to reduce avoidable rate-limit responses.",
+    ],
+    admin: [
+      "Publisher and Order Execution quote reads share per-API-key pacing, compatible requests can be batched, and a 429 does not trigger an immediate token fallback retry.",
+    ],
+  },
+  {
+    version: "24.70",
+    date: "2026-12-01",
+    user: [
+      "Auto RM now gives each protective-stop submission a fresh broker tag, so retries cannot mistake an older stop for the new order.",
+      "Verified short-cycle stop pricing remains isolated when a position is closed and reopened.",
+    ],
+    admin: [
+      "Per-submission tags make HTTP 429 order-book checks idempotent while a contract-scoped prefix keeps active stops recoverable from broker orders.",
+    ],
+  },
+  {
+    version: "24.69",
+    date: "2026-12-01",
+    user: [
+      "Auto RM's position-adjustment workflow now has a broader multi-step fake-broker regression matrix; live trading behavior is unchanged.",
+      "Verified short-cycle stop pricing remains isolated when a position is closed and reopened.",
+    ],
+    admin: [
+      "Nine runtime scenarios reconcile staged partial fills, repeated scale-ins, reductions through near-flat, full closure, smaller/same/larger reopen quantities, another partial add, and a subsequent reduction. Each stage checks stop basis and net-short quantity.",
+    ],
+  },
+  {
+    version: "24.68",
+    date: "2026-12-01",
+    user: [
+      "Auto RM continues to use verified new short-cycle fills when an option position is closed and reopened.",
+      "Trade-adjustment and risk-protection scenarios now have broader isolated regression coverage; live trading behavior is unchanged.",
+    ],
+    admin: [
+      "Fake-broker tests cover reversals through flat, partial close/reopen quantities, stop-multiplier extremes, broker-confirmed stop sizing, and varying utilized-margin values without live Kite requests.",
+    ],
+  },
+  {
+    version: "24.67",
+    date: "2026-12-01",
+    user: [
+      "Auto RM now bases a protective stop on the new short cycle when an option position is closed and reopened in the same contract.",
+      "If broker fill history is incomplete or ambiguous, Auto RM flags the position for review rather than changing its stop.",
+    ],
+    admin: [
+      "The runtime reconciles exact-contract Kite order fills against trades, replays a verified flat/reopen boundary, and records the cycle VWAP and ID. Ordinary scale-ins without a verified flat still use Kite's net average; mismatched VWAP is visible as DEGRADED.",
+    ],
+  },
+  {
+    version: "24.66",
+    date: "2026-12-01",
+    user: [
+      "When Kite rate-limits Order Execution requests, the queue verifies orders against the broker before retrying to help avoid duplicates.",
+      "Auto RM protective stops are kept separate from Kill Switch actions, and broker-accepted stops awaiting confirmation are shown as pending rather than protected.",
+    ],
+    admin: [
+      "MongoDB-backed per-API-key pacing coordinates Order Execution workers and today's audit reads; WebSocket order bursts share one broker snapshot. HTTP 429 cooldown grows from 30 to 120 seconds. Explicitly rejected placements get at most three attempts after order-book verification; ambiguous acknowledgements are never blindly retried.",
+    ],
+  },
+  {
     version: "24.65",
     date: "2026-11-30",
     user: [

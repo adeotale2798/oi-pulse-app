@@ -8,8 +8,11 @@ import logging
 import math
 import re
 import time
-from dataclasses import dataclass
+import uuid
+from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Awaitable, Callable, Mapping
 
 from pymongo import ReturnDocument
@@ -28,6 +31,7 @@ from order_execution import (
     recognized_index_option,
     safe_exit_quantity,
 )
+from kite_quote_scheduler import is_kite_rate_limited as _is_kite_rate_limited
 from market_hours import is_trading_day, now_ist, session_display_bounds
 
 logger = logging.getLogger(__name__)
@@ -39,10 +43,42 @@ IndexConfigProvider = Callable[[], Mapping[str, Mapping[str, Any]]]
 LiveGate = Callable[[Mapping[str, Any], str], bool]
 INSTRUMENT_FALLBACK_CACHE_SECONDS = 6 * 60 * 60
 INSTRUMENT_MAP_CACHE_SECONDS = 5 * 60
+RATE_LIMIT_COOLDOWN_BASE_SECONDS = 30
+RATE_LIMIT_COOLDOWN_MAX_SECONDS = 120
+KITE_RATE_LIMIT_STATUS_MESSAGE = (
+    "Kite rate-limited a broker request (HTTP 429); Order Execution is "
+    "DEGRADED and will retry reconciliation after a cooldown."
+)
+KITE_GENERAL_REQUEST_INTERVAL_SECONDS = 0.11
+KITE_QUOTE_REQUEST_INTERVAL_SECONDS = 1.05
+KITE_QUOTE_BATCH_WINDOW_SECONDS = 0.02
+KITE_QUOTE_MAX_INSTRUMENTS = 500
+KITE_ORDER_ACTIONS_PER_MINUTE = 300
+KITE_ORDER_ACTION_WINDOW_SECONDS = 60.0
+KITE_REQUEST_QUEUE_MAX_SIZE = 256
+KITE_REQUEST_LANE_LEASE_SECONDS = 10
+ORDER_UPDATE_BATCH_WINDOW_SECONDS = 0.08
+KITE_ORDER_ACTION_METHODS = frozenset({"place_order", "modify_order", "cancel_order"})
+
+
+def _next_rate_limit_cooldown(previous_seconds: int) -> int:
+    if previous_seconds <= 0:
+        return RATE_LIMIT_COOLDOWN_BASE_SECONDS
+    return min(previous_seconds * 2, RATE_LIMIT_COOLDOWN_MAX_SECONDS)
+
+
+def _as_utc_datetime(value: Any, default: datetime) -> datetime:
+    if not isinstance(value, datetime):
+        return default
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def runtime_error_message(exc: BaseException) -> str:
     """Expose an actionable runtime state without leaking broker exception text."""
+    if _is_kite_rate_limited(exc):
+        return KITE_RATE_LIMIT_STATUS_MESSAGE
     if type(exc).__name__.lower() == "networkexception":
         return "Kite reported a network failure; inspect the execution audit for the sanitized broker detail."
     if isinstance(exc, ValueError):
@@ -117,10 +153,60 @@ class _AccountMonitor:
     worker: asyncio.Task
     credential_fingerprint: str
     lock: asyncio.Lock
+    rate_limit_retry_at: float | None = None
+    rate_limit_backoff_seconds: int = 0
+    reconcile_queued: bool = False
+    queued_order_events: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+@dataclass
+class _AuditKiteRequestContext:
+    owner_id: str
+    context: dict[str, Any]
+    account_settings: dict[str, Any] = field(default_factory=lambda: {
+        "kill_switch": {"enabled": False},
+        "auto_rm": {"enabled": False},
+    })
+    rate_limit_retry_at: float | None = None
+    rate_limit_backoff_seconds: int = 0
+
+
+@dataclass
+class _KiteRequest:
+    monitor: Any
+    method: str
+    args: tuple[Any, ...]
+    kwargs: dict[str, Any]
+    future: asyncio.Future[Any]
+    report_rate_limit_status: bool = True
+
+
+@dataclass
+class _KiteRequestLane:
+    queue: asyncio.Queue[_KiteRequest] = field(
+        default_factory=lambda: asyncio.Queue(maxsize=KITE_REQUEST_QUEUE_MAX_SIZE)
+    )
+    worker: asyncio.Task | None = None
+    pending_requests: deque[_KiteRequest] = field(default_factory=deque)
+    last_general_request_at: float = 0.0
+    last_quote_request_at: float = 0.0
+    blocked_until: float = 0.0
+    backoff_seconds: int = 0
+    order_action_times: deque[float] = field(default_factory=deque)
+
+
+class _KitePlacementRateLimitError(Exception):
+    code = 429
+
+    def __init__(self, attempts: int) -> None:
+        self.attempts = attempts
+        super().__init__(
+            f"Kite confirmed {attempts} order-placement rate-limit rejections"
+        )
 
 
 class OrderExecutionRuntime:
-    """Runs account-specific broker streams outside browser request lifetimes."""
+    """Runs broker streams and shared per-API-key Kite REST request queues."""
 
     def __init__(
         self,
@@ -150,6 +236,8 @@ class OrderExecutionRuntime:
         ).hexdigest()[:24]
         self._loop: asyncio.AbstractEventLoop | None = None
         self._monitors: dict[str, _AccountMonitor] = {}
+        self._kite_request_lanes: dict[str, _KiteRequestLane] = {}
+        self._publisher_api_key_hashes: set[str] = set()
         self._connection_slots: dict[str, tuple[str, int]] = {}
         self._sync_locks: dict[str, asyncio.Lock] = {}
         self._account_instrument_rows: dict[
@@ -180,6 +268,9 @@ class OrderExecutionRuntime:
                 pass
         for owner_id in tuple(self._monitors):
             await self._stop_monitor(owner_id)
+        for lane in tuple(self._kite_request_lanes.values()):
+            await self._stop_kite_request_lane(lane)
+        self._kite_request_lanes.clear()
         await self.db.order_execution_leases.update_many(
             {"lease_owner": self.instance_id},
             {"$set": {"lease_expires_at": datetime.now(timezone.utc)}},
@@ -210,11 +301,7 @@ class OrderExecutionRuntime:
     ) -> None:
         monitor = self._monitors.get(owner_id)
         if monitor is not None:
-            monitor.queue.put_nowait({
-                "type": "order",
-                "source": "postback",
-                "order": dict(order),
-            })
+            self._queue_order_update(monitor, order, source="postback")
             return
         await self._persist_unmonitored_update(owner_id, order, unverified=True)
 
@@ -295,7 +382,7 @@ class OrderExecutionRuntime:
                         return
                     existing.context = context
                     existing.account_settings = account
-                    existing.queue.put_nowait({"type": "reconcile"})
+                    self._queue_reconciliation(existing)
                     return
                 await self._stop_monitor(owner_id)
                 if not await self._acquire_connection_slot(owner_id, key_hash):
@@ -445,9 +532,21 @@ class OrderExecutionRuntime:
         self._monitors[owner_id] = monitor
         loop = self._loop
 
+        def enqueue_on_loop(message: dict[str, Any]) -> None:
+            if message["type"] == "order":
+                self._queue_order_update(
+                    monitor,
+                    message["order"],
+                    source=str(message.get("source") or "websocket"),
+                )
+            elif message["type"] == "reconcile":
+                self._queue_reconciliation(monitor)
+            else:
+                queue.put_nowait(message)
+
         def enqueue(message: dict[str, Any]) -> None:
             if loop and not loop.is_closed():
-                loop.call_soon_threadsafe(queue.put_nowait, message)
+                loop.call_soon_threadsafe(enqueue_on_loop, message)
 
         def on_connect(_ws: Any, _response: Any) -> None:
             enqueue({"type": "connected"})
@@ -491,10 +590,645 @@ class OrderExecutionRuntime:
         except asyncio.CancelledError:
             pass
         finally:
+            await self._stop_kite_request_lane_if_unused(monitor)
             try:
                 await self._release_connection_slot(owner_id)
             except Exception:
                 logger.exception("Could not release Kite connection slot for account %s", owner_id)
+
+    async def _stop_kite_request_lane_if_unused(
+        self, monitor: _AccountMonitor
+    ) -> None:
+        key_hash = self._kite_api_key_hash(monitor)
+        if key_hash in self._publisher_api_key_hashes:
+            return
+        if any(
+            self._kite_api_key_hash(active) == key_hash
+            for active in self._monitors.values()
+        ):
+            return
+        lane = self._kite_request_lanes.pop(key_hash, None)
+        if lane is not None:
+            await self._stop_kite_request_lane(lane)
+
+    @staticmethod
+    async def _stop_kite_request_lane(lane: _KiteRequestLane) -> None:
+        if lane.worker and not lane.worker.done():
+            lane.worker.cancel()
+            try:
+                await lane.worker
+            except asyncio.CancelledError:
+                pass
+        while lane.pending_requests:
+            request = lane.pending_requests.popleft()
+            if not request.future.done():
+                request.future.cancel()
+            lane.queue.task_done()
+        while not lane.queue.empty():
+            request = lane.queue.get_nowait()
+            if not request.future.done():
+                request.future.cancel()
+            lane.queue.task_done()
+
+    def _queue_reconciliation(self, monitor: _AccountMonitor) -> None:
+        if monitor.reconcile_queued:
+            return
+        monitor.reconcile_queued = True
+        monitor.queue.put_nowait({"type": "reconcile"})
+
+    def _queue_order_update(
+        self,
+        monitor: _AccountMonitor,
+        order: Mapping[str, Any],
+        *,
+        source: str,
+    ) -> None:
+        order_id = str(order.get("order_id") or "")
+        event = {"type": "order", "source": source, "order": dict(order)}
+        if not order_id:
+            monitor.queue.put_nowait(event)
+            return
+        pending = monitor.queued_order_events.get(order_id)
+        if pending is not None:
+            pending["order"] = dict(order)
+            if source == "postback":
+                pending["source"] = source
+            return
+        monitor.queued_order_events[order_id] = event
+        monitor.queue.put_nowait({"type": "order_pending", "order_id": order_id})
+
+    @staticmethod
+    def _kite_api_key_hash(monitor: _AccountMonitor) -> str:
+        api_key = str(monitor.context.get("api_key") or monitor.owner_id)
+        return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+
+    async def _kite_request(
+        self,
+        monitor: _AccountMonitor,
+        method: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        return await self._queue_kite_request(
+            monitor, method, args, kwargs, report_rate_limit_status=True
+        )
+
+    async def read_audit_broker_method(
+        self,
+        owner_id: str,
+        context: Mapping[str, Any],
+        method: str,
+    ) -> Any:
+        if method not in ("orders", "trades"):
+            raise ValueError("Audit broker reads are limited to orders and trades")
+        audit_context = _AuditKiteRequestContext(
+            owner_id=owner_id,
+            context=dict(context),
+        )
+        return await self._queue_kite_request(
+            audit_context, method, (), {}, report_rate_limit_status=False
+        )
+
+    async def read_publisher_quote(
+        self,
+        api_key: str,
+        kite: Any,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        """Queue publisher market-data quotes on the same API-key lane as execution."""
+        if self._stopping:
+            raise RuntimeError("Shared Kite request runtime is stopping")
+        api_key = str(api_key or getattr(kite, "api_key", "") or "").strip()
+        if not api_key:
+            raise ValueError("Publisher Kite API key is required for quote pacing")
+        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        self._publisher_api_key_hashes.add(key_hash)
+        quote_context = _AuditKiteRequestContext(
+            owner_id=f"publisher:{key_hash[:12]}",
+            context={"api_key": api_key, "kite": kite},
+        )
+        return await self._queue_kite_request(
+            quote_context,
+            "quote",
+            args,
+            kwargs,
+            report_rate_limit_status=False,
+        )
+
+    async def _queue_kite_request(
+        self,
+        monitor: Any,
+        method: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        report_rate_limit_status: bool,
+    ) -> Any:
+        key_hash = self._kite_api_key_hash(monitor)
+        lane = self._kite_request_lanes.get(key_hash)
+        if lane is None:
+            lane = _KiteRequestLane()
+            self._kite_request_lanes[key_hash] = lane
+        if lane.worker is None or lane.worker.done():
+            lane.worker = asyncio.create_task(
+                self._run_kite_request_queue(lane),
+                name=f"order-execution-kite-queue:{key_hash[:8]}",
+            )
+        future = asyncio.get_running_loop().create_future()
+        await lane.queue.put(
+            _KiteRequest(
+                monitor,
+                method,
+                args,
+                kwargs,
+                future,
+                report_rate_limit_status,
+            )
+        )
+        return await future
+
+    async def _acquire_shared_kite_lane(
+        self, monitor: _AccountMonitor
+    ) -> tuple[Any, dict[str, Any]]:
+        collection = self.db.order_execution_request_limits
+        key_hash = self._kite_api_key_hash(monitor)
+        now = datetime.now(timezone.utc)
+        try:
+            await collection.update_one(
+                {"_id": key_hash},
+                {"$setOnInsert": {
+                    "lock_expires_at": datetime(1970, 1, 1, tzinfo=timezone.utc),
+                    "next_request_at": now,
+                    "next_quote_at": now,
+                    "blocked_until": now,
+                    "backoff_seconds": 0,
+                    "order_action_times": [],
+                }},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            # Another worker created the same API-key lane concurrently.
+            pass
+
+        # A short Mongo lease makes each API-key reservation atomic across workers.
+        while True:
+            now = datetime.now(timezone.utc)
+            state = await collection.find_one_and_update(
+                {
+                    "_id": key_hash,
+                    "lock_expires_at": {"$lte": now},
+                },
+                {"$set": {
+                    "lock_owner": self.instance_id,
+                    "lock_expires_at": now
+                    + timedelta(seconds=KITE_REQUEST_LANE_LEASE_SECONDS),
+                }},
+                return_document=ReturnDocument.AFTER,
+            )
+            if state is not None:
+                return collection, state
+            await asyncio.sleep(0.025)
+
+    async def _release_shared_kite_lane(
+        self,
+        collection: Any,
+        monitor: _AccountMonitor,
+        values: Mapping[str, Any] | None = None,
+    ) -> None:
+        updates = dict(values or {})
+        updates["lock_expires_at"] = datetime.now(timezone.utc)
+        result = await collection.update_one(
+            {
+                "_id": self._kite_api_key_hash(monitor),
+                "lock_owner": self.instance_id,
+            },
+            {"$set": updates, "$unset": {"lock_owner": ""}},
+        )
+        if result is not None and getattr(result, "matched_count", 1) != 1:
+            raise RuntimeError("Lost the shared Kite request-lane lease")
+
+    async def _reserve_shared_kite_request_slot(
+        self, monitor: _AccountMonitor, method: str
+    ) -> datetime:
+        collection, state = await self._acquire_shared_kite_lane(monitor)
+        reserved_at: datetime | None = None
+        updates: dict[str, Any] = {}
+        try:
+            now = datetime.now(timezone.utc)
+            next_request_at = _as_utc_datetime(state.get("next_request_at"), now)
+            blocked_until = _as_utc_datetime(state.get("blocked_until"), now)
+            reserved_at = max(now, next_request_at, blocked_until)
+            if method == "quote":
+                next_quote_at = _as_utc_datetime(state.get("next_quote_at"), now)
+                reserved_at = max(reserved_at, next_quote_at)
+
+            action_times = [
+                _as_utc_datetime(value, now)
+                for value in state.get("order_action_times", [])
+                if isinstance(value, datetime)
+            ]
+            cutoff = now - timedelta(seconds=KITE_ORDER_ACTION_WINDOW_SECONDS)
+            action_times = [value for value in action_times if value > cutoff]
+            if method in KITE_ORDER_ACTION_METHODS:
+                if len(action_times) >= KITE_ORDER_ACTIONS_PER_MINUTE:
+                    reserved_at = max(
+                        reserved_at,
+                        action_times[0]
+                        + timedelta(seconds=KITE_ORDER_ACTION_WINDOW_SECONDS),
+                    )
+                action_times.append(reserved_at)
+
+            updates = {
+                "next_request_at": reserved_at
+                + timedelta(seconds=KITE_GENERAL_REQUEST_INTERVAL_SECONDS),
+                "blocked_until": blocked_until,
+                "order_action_times": action_times,
+            }
+            if method == "quote":
+                updates["next_quote_at"] = reserved_at + timedelta(
+                    seconds=KITE_QUOTE_REQUEST_INTERVAL_SECONDS
+                )
+        finally:
+            await self._release_shared_kite_lane(collection, monitor, updates)
+        if reserved_at is None:
+            raise RuntimeError("Could not reserve a shared Kite request slot")
+        return reserved_at
+
+    async def _clear_shared_kite_cooldown(self, monitor: _AccountMonitor) -> None:
+        collection, state = await self._acquire_shared_kite_lane(monitor)
+        now = datetime.now(timezone.utc)
+        updates: dict[str, Any] = {}
+        try:
+            blocked_until = _as_utc_datetime(state.get("blocked_until"), now)
+            if blocked_until <= now:
+                updates = {"blocked_until": now, "backoff_seconds": 0}
+        finally:
+            await self._release_shared_kite_lane(collection, monitor, updates)
+
+    async def _place_order_with_rate_limit_retry(
+        self,
+        monitor: _AccountMonitor,
+        *,
+        max_attempts: int,
+        **order: Any,
+    ) -> str:
+        tag = str(order.get("tag") or "")
+        if not tag:
+            raise ValueError("A Kite order tag is required for safe submission retries")
+        for attempt in range(max_attempts):
+            try:
+                order_id = await self._kite_request(monitor, "place_order", **order)
+                return str(order_id)
+            except Exception as exc:
+                if not _is_kite_rate_limited(exc):
+                    raise
+                # Retry only after Kite's order book proves this tagged order is absent.
+                broker_orders = await self._kite_request(monitor, "orders")
+                if not isinstance(broker_orders, list):
+                    raise RuntimeError(
+                        "Kite order book could not verify a rate-limited submission"
+                    ) from exc
+                matching_tag = next(
+                    (row for row in broker_orders if str(row.get("tag") or "") == tag),
+                    None,
+                )
+                if matching_tag is not None:
+                    fields = (
+                        "exchange",
+                        "tradingsymbol",
+                        "transaction_type",
+                        "quantity",
+                        "product",
+                        "order_type",
+                    )
+                    if any(
+                        str(matching_tag.get(field) or "").upper()
+                        != str(order.get(field) or "").upper()
+                        for field in fields
+                    ):
+                        raise RuntimeError(
+                            "Kite order book contains a tagged order with mismatched details"
+                        ) from exc
+                    order_id = str(matching_tag.get("order_id") or "")
+                    if not order_id:
+                        raise RuntimeError(
+                            "Kite order book contains a tagged order without an order ID"
+                        ) from exc
+                    return order_id
+                if attempt + 1 == max_attempts:
+                    raise _KitePlacementRateLimitError(max_attempts) from exc
+        raise RuntimeError("Order placement retry loop ended unexpectedly")
+
+    async def _run_kite_request_queue(self, lane: _KiteRequestLane) -> None:
+        while True:
+            request = (
+                lane.pending_requests.popleft()
+                if lane.pending_requests
+                else await lane.queue.get()
+            )
+            batch = [request]
+            try:
+                if request.future.cancelled():
+                    continue
+                if request.method == "quote":
+                    batch = await self._collect_quote_batch(lane, request)
+                active = [queued for queued in batch if not queued.future.cancelled()]
+                if not active:
+                    continue
+                await self._wait_for_kite_request_slot(lane, active[0].method)
+                reserved_at = await self._reserve_shared_kite_request_slot(
+                    active[0].monitor, active[0].method
+                )
+                delay = (reserved_at - datetime.now(timezone.utc)).total_seconds()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                active = [queued for queued in batch if not queued.future.cancelled()]
+                if not active:
+                    continue
+                try:
+                    kite = active[0].monitor.context["kite"]
+                    if len(active) > 1:
+                        result = await asyncio.to_thread(
+                            kite.quote, self._merged_quote_instruments(active)
+                        )
+                    else:
+                        queued = active[0]
+                        result = await asyncio.to_thread(
+                            getattr(kite, queued.method),
+                            *queued.args,
+                            **queued.kwargs,
+                        )
+                except Exception as exc:
+                    if _is_kite_rate_limited(exc):
+                        try:
+                            await self._record_kite_rate_limit(
+                                lane,
+                                active[0].monitor,
+                                report_status=any(
+                                    queued.report_rate_limit_status
+                                    for queued in active
+                                ),
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Could not persist Kite rate-limit status for account %s",
+                                active[0].monitor.owner_id,
+                            )
+                    for queued in active:
+                        if not queued.future.done():
+                            queued.future.set_exception(exc)
+                else:
+                    if len(active) > 1:
+                        for queued in active:
+                            if not queued.future.done():
+                                queued.future.set_result(
+                                    self._quote_result_for_request(result, queued)
+                                )
+                    elif not active[0].future.done():
+                        active[0].future.set_result(result)
+            except asyncio.CancelledError:
+                for queued in batch:
+                    if not queued.future.done():
+                        queued.future.cancel()
+                raise
+            except Exception as exc:
+                for queued in batch:
+                    if not queued.future.done():
+                        queued.future.set_exception(exc)
+            finally:
+                for _ in batch:
+                    lane.queue.task_done()
+
+    @staticmethod
+    def _quote_request_instruments(request: _KiteRequest) -> tuple[list[str | int], str] | None:
+        if request.method != "quote" or request.kwargs or len(request.args) != 1:
+            return None
+        value = request.args[0]
+        if isinstance(value, str):
+            instruments: list[str | int] = [value]
+        elif isinstance(value, int) and not isinstance(value, bool):
+            instruments = [value]
+        elif isinstance(value, (list, tuple)) and value:
+            instruments = list(value)
+        else:
+            return None
+        if all(isinstance(item, str) for item in instruments):
+            return instruments, "symbol"
+        if all(isinstance(item, int) and not isinstance(item, bool) for item in instruments):
+            return instruments, "token"
+        return None
+
+    @classmethod
+    def _can_batch_quote_requests(
+        cls,
+        first: _KiteRequest,
+        candidate: _KiteRequest,
+        existing_keys: set[str],
+    ) -> bool:
+        first_data = cls._quote_request_instruments(first)
+        candidate_data = cls._quote_request_instruments(candidate)
+        if not first_data or not candidate_data:
+            return False
+        if first_data[1] != candidate_data[1]:
+            return False
+        if first.monitor.context.get("kite") is not candidate.monitor.context.get("kite"):
+            return False
+        if first.monitor.owner_id != candidate.monitor.owner_id:
+            return False
+        if first.report_rate_limit_status != candidate.report_rate_limit_status:
+            return False
+        combined = existing_keys | {str(item) for item in candidate_data[0]}
+        return len(combined) <= KITE_QUOTE_MAX_INSTRUMENTS
+
+    async def _collect_quote_batch(
+        self, lane: _KiteRequestLane, first: _KiteRequest
+    ) -> list[_KiteRequest]:
+        """Combine compatible concurrent reads while keeping each caller's result shape."""
+        first_data = self._quote_request_instruments(first)
+        if not first_data:
+            return [first]
+        await asyncio.sleep(KITE_QUOTE_BATCH_WINDOW_SECONDS)
+        batch = [first]
+        keys = {str(item) for item in first_data[0]}
+        while True:
+            try:
+                candidate = lane.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if candidate.future.cancelled():
+                lane.queue.task_done()
+                continue
+            if self._can_batch_quote_requests(first, candidate, keys):
+                candidate_data = self._quote_request_instruments(candidate)
+                if candidate_data:
+                    batch.append(candidate)
+                    keys.update(str(item) for item in candidate_data[0])
+            else:
+                lane.pending_requests.append(candidate)
+                break
+        return batch
+
+    @classmethod
+    def _merged_quote_instruments(cls, requests: list[_KiteRequest]) -> list[str | int]:
+        merged: list[str | int] = []
+        seen: set[str] = set()
+        for request in requests:
+            data = cls._quote_request_instruments(request)
+            if not data:
+                raise ValueError("Kite quote request cannot be combined")
+            for instrument in data[0]:
+                key = str(instrument)
+                if key not in seen:
+                    seen.add(key)
+                    merged.append(instrument)
+        return merged
+
+    @classmethod
+    def _quote_result_for_request(
+        cls, result: Any, request: _KiteRequest
+    ) -> dict[Any, Any]:
+        if not isinstance(result, Mapping):
+            raise TypeError("Kite quote batch returned a non-mapping response")
+        data = cls._quote_request_instruments(request)
+        if not data:
+            raise ValueError("Kite quote request cannot be split from a batch")
+        requested = {str(item) for item in data[0]}
+        return {key: value for key, value in result.items() if str(key) in requested}
+
+    async def _wait_for_kite_request_slot(
+        self,
+        lane: _KiteRequestLane,
+        method: str,
+    ) -> None:
+        is_quote = method == "quote"
+        is_order_action = method in KITE_ORDER_ACTION_METHODS
+        while True:
+            now = time.monotonic()
+            wait = max(0.0, lane.blocked_until - now)
+            if lane.last_general_request_at:
+                wait = max(
+                    wait,
+                    lane.last_general_request_at
+                    + KITE_GENERAL_REQUEST_INTERVAL_SECONDS
+                    - now,
+                )
+            if is_quote and lane.last_quote_request_at:
+                wait = max(
+                    wait,
+                    lane.last_quote_request_at
+                    + KITE_QUOTE_REQUEST_INTERVAL_SECONDS
+                    - now,
+                )
+            if is_order_action:
+                while (
+                    lane.order_action_times
+                    and now - lane.order_action_times[0]
+                    >= KITE_ORDER_ACTION_WINDOW_SECONDS
+                ):
+                    lane.order_action_times.popleft()
+                if len(lane.order_action_times) >= KITE_ORDER_ACTIONS_PER_MINUTE:
+                    wait = max(
+                        wait,
+                        lane.order_action_times[0]
+                        + KITE_ORDER_ACTION_WINDOW_SECONDS
+                        - now,
+                    )
+            if wait <= 0:
+                break
+            await asyncio.sleep(wait)
+
+        dispatched_at = time.monotonic()
+        lane.last_general_request_at = dispatched_at
+        if is_quote:
+            lane.last_quote_request_at = dispatched_at
+        if is_order_action:
+            lane.order_action_times.append(dispatched_at)
+
+    async def _record_kite_rate_limit(
+        self,
+        lane: _KiteRequestLane,
+        monitor: Any,
+        *,
+        report_status: bool = True,
+    ) -> None:
+        previous_local = max(
+            lane.backoff_seconds,
+            int(getattr(monitor, "rate_limit_backoff_seconds", 0)),
+        )
+        cooldown = _next_rate_limit_cooldown(previous_local)
+        retry_at = time.monotonic() + cooldown
+        lane.backoff_seconds = cooldown
+        lane.blocked_until = max(lane.blocked_until, retry_at)
+        monitor.rate_limit_backoff_seconds = cooldown
+        monitor.rate_limit_retry_at = retry_at
+        try:
+            collection, state = await self._acquire_shared_kite_lane(monitor)
+            updates: dict[str, Any] = {}
+            previous = max(
+                previous_local,
+                int(state.get("backoff_seconds") or 0),
+            )
+            cooldown = _next_rate_limit_cooldown(previous)
+            retry_at = time.monotonic() + cooldown
+            blocked_until = max(
+                _as_utc_datetime(
+                    state.get("blocked_until"), datetime.now(timezone.utc)
+                ),
+                datetime.now(timezone.utc) + timedelta(seconds=cooldown),
+            )
+            updates = {"blocked_until": blocked_until, "backoff_seconds": cooldown}
+            await self._release_shared_kite_lane(collection, monitor, updates)
+        except Exception:
+            logger.exception(
+                "Could not persist shared Kite rate-limit cooldown for account %s",
+                monitor.owner_id,
+            )
+            if report_status:
+                try:
+                    await self._set_broker(
+                        monitor.owner_id,
+                        True,
+                        "DEGRADED",
+                        KITE_RATE_LIMIT_STATUS_MESSAGE,
+                    )
+                    enabled_features = [
+                        feature
+                        for feature in ("kill_switch", "auto_rm")
+                        if monitor.account_settings.get(feature, {}).get("enabled")
+                    ]
+                    await self._set_degraded(
+                        monitor.owner_id, enabled_features, KITE_RATE_LIMIT_STATUS_MESSAGE
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not expose Kite rate-limit status for account %s",
+                        monitor.owner_id,
+                    )
+            raise
+
+        lane.backoff_seconds = cooldown
+        lane.blocked_until = max(lane.blocked_until, retry_at)
+        monitor.rate_limit_backoff_seconds = cooldown
+        monitor.rate_limit_retry_at = retry_at
+        logger.warning(
+            "Kite rate-limited Order Execution account %s; pausing the shared "
+            "API-key request queue for %s seconds",
+            monitor.owner_id,
+            cooldown,
+        )
+        if report_status:
+            await self._set_broker(
+                monitor.owner_id, True, "DEGRADED", KITE_RATE_LIMIT_STATUS_MESSAGE
+            )
+            enabled_features = [
+                feature
+                for feature in ("kill_switch", "auto_rm")
+                if monitor.account_settings.get(feature, {}).get("enabled")
+            ]
+            await self._set_degraded(
+                monitor.owner_id, enabled_features, KITE_RATE_LIMIT_STATUS_MESSAGE
+            )
 
     async def _account_worker(self, owner_id: str, queue: asyncio.Queue) -> None:
         while True:
@@ -502,8 +1236,26 @@ class OrderExecutionRuntime:
             monitor = self._monitors.get(owner_id)
             if monitor is None:
                 continue
+            if message["type"] == "order_pending":
+                await asyncio.sleep(ORDER_UPDATE_BATCH_WINDOW_SECONDS)
+                order_events = list(monitor.queued_order_events.values())
+                monitor.queued_order_events.clear()
+                if not order_events:
+                    continue
+                message = {"type": "orders_batch", "orders": order_events}
             try:
                 async with monitor.lock:
+                    if message["type"] in (
+                        "connected", "order", "orders_batch", "reconcile"
+                    ):
+                        retry_at = monitor.rate_limit_retry_at
+                        if retry_at is not None and time.monotonic() < retry_at:
+                            # Drop queued callbacks; the next full snapshot is authoritative.
+                            logger.debug(
+                                "Skipping Order Execution broker read for %s during Kite 429 cooldown",
+                                owner_id,
+                            )
+                            continue
                     if message["type"] == "connected":
                         await self._set_broker(owner_id, True, "RECONCILING")
                         await self._set_starting(
@@ -533,14 +1285,24 @@ class OrderExecutionRuntime:
                             message["order"],
                             from_postback=message.get("source") == "postback",
                         )
+                    elif message["type"] == "orders_batch":
+                        await self._process_order_updates(
+                            monitor, message["orders"]
+                        )
                     elif message["type"] == "reconcile":
                         await self._reconcile_account(monitor)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.exception("Order Execution event processing failed for %s", owner_id)
+                if not _is_kite_rate_limited(exc):
+                    logger.exception(
+                        "Order Execution event processing failed for %s", owner_id
+                    )
                 detail = runtime_error_message(exc)
-                order = message.get("order") or {}
+                order_events = message.get("orders") or []
+                order = message.get("order") or (
+                    order_events[0].get("order") if order_events else {}
+                ) or {}
                 for feature in ("kill_switch", "auto_rm"):
                     if not monitor.account_settings[feature]["enabled"]:
                         continue
@@ -565,13 +1327,15 @@ class OrderExecutionRuntime:
                 await self._set_degraded(
                     owner_id, ("kill_switch", "auto_rm"), detail
                 )
+            finally:
+                if message["type"] == "reconcile":
+                    monitor.reconcile_queued = False
 
     async def _reconcile_account(self, monitor: _AccountMonitor) -> None:
         started = time.monotonic()
-        kite = monitor.context["kite"]
-        orders = await asyncio.to_thread(kite.orders)
-        trades = await asyncio.to_thread(kite.trades)
-        positions = await asyncio.to_thread(kite.positions)
+        orders = await self._kite_request(monitor, "orders")
+        trades = await self._kite_request(monitor, "trades")
+        positions = await self._kite_request(monitor, "positions")
         if not isinstance(orders, list) or not isinstance(trades, list):
             raise RuntimeError("Broker order/trade reconciliation returned malformed data")
         if not isinstance(positions, Mapping) or not isinstance(positions.get("net"), list):
@@ -600,14 +1364,43 @@ class OrderExecutionRuntime:
                 monitor, positions["net"], trades, orders, global_settings
             )
 
+        rate_limited = (
+            monitor.rate_limit_retry_at is not None
+            and time.monotonic() < monitor.rate_limit_retry_at
+        )
+        if rate_limited:
+            degraded_features.update(
+                feature
+                for feature in ("kill_switch", "auto_rm")
+                if monitor.account_settings[feature]["enabled"]
+            )
         elapsed_ms = round((time.monotonic() - started) * 1000, 2)
-        await self._set_broker(monitor.owner_id, True, "CONNECTED", None)
+        await self._set_broker(
+            monitor.owner_id,
+            True,
+            "DEGRADED" if rate_limited else "CONNECTED",
+            KITE_RATE_LIMIT_STATUS_MESSAGE if rate_limited else None,
+        )
         await self._set_feature_statuses(
             monitor,
             global_settings,
             elapsed_ms,
             degraded_features=degraded_features,
         )
+        if not rate_limited:
+            monitor.rate_limit_retry_at = None
+            monitor.rate_limit_backoff_seconds = 0
+            lane = self._kite_request_lanes.get(self._kite_api_key_hash(monitor))
+            active_shared_cooldown = any(
+                self._kite_api_key_hash(other) == self._kite_api_key_hash(monitor)
+                and other.rate_limit_retry_at is not None
+                and time.monotonic() < other.rate_limit_retry_at
+                for other in self._monitors.values()
+            )
+            if lane is not None and not active_shared_cooldown:
+                lane.blocked_until = 0.0
+                lane.backoff_seconds = 0
+            await self._clear_shared_kite_cooldown(monitor)
 
     async def _process_order_update(
         self,
@@ -616,40 +1409,64 @@ class OrderExecutionRuntime:
         *,
         from_postback: bool = False,
     ) -> None:
+        await self._process_order_updates(
+            monitor,
+            [{"order": order, "source": "postback" if from_postback else "websocket"}],
+        )
+
+    async def _process_order_updates(
+        self,
+        monitor: _AccountMonitor,
+        order_events: list[Mapping[str, Any]],
+    ) -> None:
         global_settings = await self.settings_provider()
         for feature in ("kill_switch", "auto_rm"):
             if not feature_is_available(feature, monitor.role, global_settings):
                 monitor.account_settings[feature]["enabled"] = False
-        kite = monitor.context["kite"]
-        positions = await asyncio.to_thread(kite.positions)
-        trades = await asyncio.to_thread(kite.trades)
-        orders = await asyncio.to_thread(kite.orders)
+        positions = await self._kite_request(monitor, "positions")
+        trades = await self._kite_request(monitor, "trades")
+        orders = await self._kite_request(monitor, "orders")
         if not isinstance(positions, Mapping) or not isinstance(positions.get("net"), list):
             raise RuntimeError("Broker position reconciliation returned malformed data")
         if not isinstance(trades, list) or not isinstance(orders, list):
             raise RuntimeError("Broker order/trade reconciliation returned malformed data")
-        authoritative_order = _order_update_for_source(
-            order, orders, from_postback=from_postback
-        )
-        if authoritative_order is None:
-            enabled_features = tuple(
-                feature
-                for feature in ("kill_switch", "auto_rm")
-                if monitor.account_settings[feature]["enabled"]
-            )
-            await self._set_degraded(
-                monitor.owner_id,
-                enabled_features,
-                "Verified postback order was not found in the broker order book",
-            )
-            return
-        order = authoritative_order
+        verified_update = False
         degraded_features: set[str] = set()
-        if monitor.account_settings["kill_switch"]["enabled"]:
-            if await self._handle_kill_switch_order(
-                monitor, order, positions["net"], trades, orders, global_settings
-            ):
-                degraded_features.add("kill_switch")
+        for event in order_events:
+            order = event.get("order")
+            if not isinstance(order, Mapping):
+                raise RuntimeError("Order update event did not contain an order")
+            authoritative_order = _order_update_for_source(
+                order,
+                orders,
+                from_postback=event.get("source") == "postback",
+            )
+            if authoritative_order is None:
+                enabled_features = tuple(
+                    feature
+                    for feature in ("kill_switch", "auto_rm")
+                    if monitor.account_settings[feature]["enabled"]
+                )
+                await self._set_degraded(
+                    monitor.owner_id,
+                    enabled_features,
+                    "Verified postback order was not found in the broker order book",
+                )
+                degraded_features.update(enabled_features)
+                continue
+            verified_update = True
+            if monitor.account_settings["kill_switch"]["enabled"]:
+                if await self._handle_kill_switch_order(
+                    monitor,
+                    authoritative_order,
+                    positions["net"],
+                    trades,
+                    orders,
+                    global_settings,
+                ):
+                    degraded_features.add("kill_switch")
+        if not verified_update:
+            return
         if monitor.account_settings["auto_rm"]["enabled"]:
             await self._reconcile_auto_rm(
                 monitor, positions["net"], trades, orders, global_settings
@@ -674,6 +1491,22 @@ class OrderExecutionRuntime:
         if not settings["enabled"]:
             return False
         if str(order.get("transaction_type") or "").upper() != "BUY":
+            return False
+        if str(order.get("tag") or "").upper().startswith("SLZRM"):
+            await self._record_attempt(
+                monitor.owner_id,
+                "kill_switch",
+                f"order:{order.get('order_id') or order.get('tradingsymbol') or ''}",
+                {
+                    "event_type": "kill_switch_check",
+                    "stage": "eligibility",
+                    "status": "SKIPPED",
+                    "broker_order_id": str(order.get("order_id") or "") or None,
+                    "tradingsymbol": str(order.get("tradingsymbol") or "").upper(),
+                    "error": "Auto RM protective orders are reserved and are never managed by Kill Switch",
+                    "checks": [{"name": "not_auto_rm_order", "passed": False}],
+                },
+            )
             return False
         exchange = str(order.get("exchange") or "").upper()
         symbol = str(order.get("tradingsymbol") or "").upper()
@@ -787,7 +1620,7 @@ class OrderExecutionRuntime:
             )
             return True
         try:
-            quotes = await asyncio.to_thread(monitor.context["kite"].quote, [quote_symbol])
+            quotes = await self._kite_request(monitor, "quote", [quote_symbol])
             spot = float((quotes.get(quote_symbol) or {}).get("last_price") or 0)
         except Exception as exc:
             detail = audit_error_detail(exc)
@@ -1065,8 +1898,9 @@ class OrderExecutionRuntime:
                 {"$set": {"cancellation_requested_at": datetime.now(timezone.utc)}},
             )
             try:
-                await asyncio.to_thread(
-                    monitor.context["kite"].cancel_order,
+                await self._kite_request(
+                    monitor,
+                    "cancel_order",
                     variety=str(order.get("variety") or "regular"),
                     order_id=order_id,
                 )
@@ -1076,7 +1910,7 @@ class OrderExecutionRuntime:
                 )
                 return
             try:
-                orders = await asyncio.to_thread(monitor.context["kite"].orders)
+                orders = await self._kite_request(monitor, "orders")
             except Exception as exc:
                 await self._mark_kill_event_degraded(
                     monitor.owner_id,
@@ -1098,8 +1932,8 @@ class OrderExecutionRuntime:
                 {"$set": {"cancellation_confirmed_at": datetime.now(timezone.utc)}},
             )
         try:
-            trades = await asyncio.to_thread(monitor.context["kite"].trades)
-            positions_payload = await asyncio.to_thread(monitor.context["kite"].positions)
+            trades = await self._kite_request(monitor, "trades")
+            positions_payload = await self._kite_request(monitor, "positions")
         except Exception as exc:
             await self._mark_kill_event_degraded(
                 monitor.owner_id, event_key, f"Post-cancel reconciliation failed: {type(exc).__name__}"
@@ -1135,7 +1969,7 @@ class OrderExecutionRuntime:
             return
         exit_quantity = safe_exit_quantity(opened, net_after)
         try:
-            orders = await asyncio.to_thread(monitor.context["kite"].orders)
+            orders = await self._kite_request(monitor, "orders")
         except Exception as exc:
             await self._mark_kill_event_degraded(
                 monitor.owner_id, event_key, f"Exit idempotency check failed: {type(exc).__name__}"
@@ -1251,8 +2085,9 @@ class OrderExecutionRuntime:
             exit_tag = f"{tag_prefix}{retry_count}"
             submitted_at = datetime.now(timezone.utc)
             try:
-                square_off_order_id = str(await asyncio.to_thread(
-                    monitor.context["kite"].place_order,
+                square_off_order_id = await self._place_order_with_rate_limit_retry(
+                    monitor,
+                    max_attempts=3 - retry_count,
                     variety="regular",
                     exchange=str(order.get("exchange") or ""),
                     tradingsymbol=str(order.get("tradingsymbol") or ""),
@@ -1263,10 +2098,31 @@ class OrderExecutionRuntime:
                     validity="DAY",
                     market_protection=-1,
                     tag=exit_tag,
-                ))
+                )
+            except _KitePlacementRateLimitError as exc:
+                await self.db.order_execution_events.update_one(
+                    {"event_key": event_key},
+                    {"$set": {
+                        "status": "DEGRADED",
+                        "error": (
+                            "Kite confirmed the square-off was rate-limited; "
+                            "the order book showed no matching order"
+                        ),
+                        "square_off_retry_count": retry_count + exc.attempts,
+                        "broker_request_submitted_at": submitted_at,
+                        "updated_at": datetime.now(timezone.utc),
+                    }},
+                )
+                await self._set_feature_status(
+                    monitor.owner_id,
+                    "kill_switch",
+                    "DEGRADED",
+                    error=KITE_RATE_LIMIT_STATUS_MESSAGE,
+                )
+                return
             except Exception as exc:
                 try:
-                    orders = await asyncio.to_thread(monitor.context["kite"].orders)
+                    orders = await self._kite_request(monitor, "orders")
                     prior_exit = next(
                         (row for row in orders if row.get("tag") == exit_tag),
                         None,
@@ -1305,8 +2161,8 @@ class OrderExecutionRuntime:
                     }},
                 )
         try:
-            history = await asyncio.to_thread(
-                monitor.context["kite"].order_history, square_off_order_id
+            history = await self._kite_request(
+                monitor, "order_history", square_off_order_id
             )
         except Exception as exc:
             await self.db.order_execution_events.update_one(
@@ -1485,14 +2341,6 @@ class OrderExecutionRuntime:
                 "option_type": contract["option_type"],
                 "expiry": str(contract["expiry"]),
             }
-            average_price = float(position.get("average_price") or 0)
-            if not math.isfinite(average_price) or average_price <= 0:
-                summaries.append({
-                    **position_summary,
-                    "status": "DEGRADED",
-                    "error": "Broker average sell price is unavailable",
-                })
-                continue
             key = (symbol, product)
             desired_keys.add(key)
             mapping = by_key.get(key)
@@ -1515,6 +2363,66 @@ class OrderExecutionRuntime:
                     continue
 
             tick = float((instrument or {}).get("tick_size") or 0)
+            tag = protective_order_tag(monitor.owner_id, symbol, product)
+            basis = self._resolve_auto_rm_basis(
+                monitor.owner_id,
+                position,
+                trades,
+                orders,
+                tick,
+                mapping,
+            )
+            if basis["status"] == "DEGRADED":
+                error = str(basis["error"])
+                if mapping and mapping.get("status") == "PAUSED_BY_USER":
+                    summaries.append({
+                        **position_summary,
+                        "status": "PAUSED_BY_USER",
+                        "error": (
+                            "Protective stop was cancelled manually; resume protection "
+                            f"explicitly. {error}"
+                        ),
+                    })
+                    continue
+                existing_order = self._find_protective_order(
+                    orders, mapping, tag, symbol, exchange, product
+                )
+                broker_order_id = str(
+                    (existing_order or {}).get("order_id")
+                    or (mapping or {}).get("broker_order_id")
+                    or ""
+                )
+                await self._store_protection_degraded(
+                    monitor.owner_id,
+                    symbol,
+                    product,
+                    mapping,
+                    tag,
+                    error,
+                    broker_order_id,
+                )
+                summaries.append({
+                    **position_summary,
+                    "protective_order_id": broker_order_id or None,
+                    "broker_average_sell_price": basis.get(
+                        "broker_average_sell_price"
+                    ),
+                    "status": "DEGRADED",
+                    "error": error,
+                })
+                continue
+            average_price = float(basis["average_sell_price"])
+            basis_warning = basis.get("warning")
+            basis_context = {
+                "basis_source": basis["basis_source"],
+                "basis_cycle_id": basis.get("basis_cycle_id"),
+                "basis_cycle_started_at": basis.get("basis_cycle_started_at"),
+                "basis_fill_count": int(basis.get("basis_fill_count") or 0),
+                "broker_average_sell_price": basis.get(
+                    "broker_average_sell_price"
+                ),
+                "basis_warning": basis_warning,
+            }
             try:
                 trigger, limit = protective_prices(
                     average_price,
@@ -1531,9 +2439,8 @@ class OrderExecutionRuntime:
                     "error": str(exc),
                 })
                 continue
-            tag = protective_order_tag(monitor.owner_id, symbol, product)
             existing_order = self._find_protective_order(
-                orders, mapping, tag, symbol, exchange
+                orders, mapping, tag, symbol, exchange, product
             )
             if (
                 existing_order is None
@@ -1541,9 +2448,8 @@ class OrderExecutionRuntime:
                 and mapping.get("broker_order_id")
             ):
                 try:
-                    history = await asyncio.to_thread(
-                        monitor.context["kite"].order_history,
-                        str(mapping["broker_order_id"]),
+                    history = await self._kite_request(
+                        monitor, "order_history", str(mapping["broker_order_id"])
                     )
                 except Exception as exc:
                     summaries.append({
@@ -1634,10 +2540,11 @@ class OrderExecutionRuntime:
                         "exchange": exchange,
                         "quantity": quantity,
                         "average_sell_price": average_price,
+                        **basis_context,
                         "trigger_price": trigger,
                         "limit_price": limit,
                         "order_tag": tag,
-                        "status": "MONITORING",
+                        "status": "DEGRADED" if basis_warning else "MONITORING",
                         "broker_order_id": (existing_order or {}).get("order_id"),
                         "replacement_pending": False,
                         "updated_at": datetime.now(timezone.utc),
@@ -1652,7 +2559,8 @@ class OrderExecutionRuntime:
                     "pending_stop_quantity": int(
                         (existing_order or {}).get("pending_quantity") or 0
                     ),
-                    "status": "MONITORING",
+                    "status": "DEGRADED" if basis_warning else "MONITORING",
+                    **({"error": basis_warning} if basis_warning else {}),
                 })
                 continue
             result = await self._ensure_protective_order(
@@ -1666,10 +2574,47 @@ class OrderExecutionRuntime:
                 existing_order,
                 mapping,
                 settings,
+                basis_context=basis_context,
             )
+            if result.get("status") != "CLOSED":
+                result_basis = result.get("basis_context")
+                if isinstance(result_basis, Mapping):
+                    basis_context = dict(result_basis)
+                    if "basis_warning" in basis_context:
+                        basis_warning = basis_context["basis_warning"]
+                await self._store_protection(
+                    monitor.owner_id,
+                    symbol,
+                    product,
+                    basis_context,
+                )
+            if basis_warning:
+                error = str(basis_warning)
+                if result.get("error"):
+                    error = f"{result['error']}; {error}"
+                result = {**result, "status": "DEGRADED", "error": error}
+                await self._store_protection_degraded(
+                    monitor.owner_id,
+                    symbol,
+                    product,
+                    mapping,
+                    tag,
+                    error,
+                    str(
+                        result.get("broker_order_id")
+                        or (existing_order or {}).get("order_id")
+                        or (mapping or {}).get("broker_order_id")
+                        or ""
+                    ),
+                )
             summaries.append({
                 **position_summary,
                 "average_sell_price": average_price,
+                "broker_average_sell_price": basis_context.get(
+                    "broker_average_sell_price"
+                ),
+                "basis_source": basis_context.get("basis_source"),
+                "basis_cycle_id": basis_context.get("basis_cycle_id"),
                 "trigger_price": trigger,
                 "limit_price": limit,
                 "protective_order_id": result.get("broker_order_id")
@@ -1726,9 +2671,14 @@ class OrderExecutionRuntime:
             order = self._find_protective_order(
                 orders,
                 mapping,
-                mapping.get("order_tag"),
+                protective_order_tag(
+                    monitor.owner_id,
+                    str(mapping.get("tradingsymbol") or ""),
+                    str(mapping.get("product") or ""),
+                ),
                 mapping.get("tradingsymbol"),
                 mapping.get("exchange"),
+                mapping.get("product"),
             )
             if mapped_quantity < 0:
                 if order and int(order.get("pending_quantity") or 0) > 0:
@@ -1755,12 +2705,13 @@ class OrderExecutionRuntime:
                 continue
             if order and int(order.get("pending_quantity") or 0) > 0:
                 try:
-                    await asyncio.to_thread(
-                        monitor.context["kite"].cancel_order,
+                    await self._kite_request(
+                        monitor,
+                        "cancel_order",
                         variety=str(order.get("variety") or "regular"),
                         order_id=str(order.get("order_id")),
                     )
-                    latest = await asyncio.to_thread(monitor.context["kite"].orders)
+                    latest = await self._kite_request(monitor, "orders")
                 except Exception as exc:
                     summaries.append({
                         "tradingsymbol": mapping.get("tradingsymbol"),
@@ -1852,6 +2803,12 @@ class OrderExecutionRuntime:
                     "product": summary.get("product"),
                     "quantity": summary.get("quantity"),
                     "broker_order_id": summary.get("protective_order_id"),
+                    "average_sell_price": summary.get("average_sell_price"),
+                    "broker_average_sell_price": summary.get(
+                        "broker_average_sell_price"
+                    ),
+                    "basis_source": summary.get("basis_source"),
+                    "basis_cycle_id": summary.get("basis_cycle_id"),
                     "error": _sanitize_audit_detail(detail),
                     "checks": [{
                         "name": "protective_order_state",
@@ -1951,8 +2908,9 @@ class OrderExecutionRuntime:
         product = str(position.get("product") or "")
         order_id = str(changed_order.get("order_id") or "")
         try:
-            positions_payload = await asyncio.to_thread(monitor.context["kite"].positions)
-            trades = await asyncio.to_thread(monitor.context["kite"].trades)
+            positions_payload = await self._kite_request(monitor, "positions")
+            trades = await self._kite_request(monitor, "trades")
+            orders = await self._kite_request(monitor, "orders")
         except Exception as exc:
             return await self._store_protection_degraded(
                 monitor.owner_id, symbol, product, mapping, tag,
@@ -1962,10 +2920,11 @@ class OrderExecutionRuntime:
             not isinstance(positions_payload, Mapping)
             or not isinstance(positions_payload.get("net"), list)
             or not isinstance(trades, list)
+            or not isinstance(orders, list)
         ):
             return await self._store_protection_degraded(
                 monitor.owner_id, symbol, product, mapping, tag,
-                "Post-stop broker positions or trades are malformed", order_id,
+                "Post-stop broker positions, trades, or orders are malformed", order_id,
             )
 
         try:
@@ -2032,14 +2991,27 @@ class OrderExecutionRuntime:
             )
 
         try:
-            average_price = float((current_position or {}).get("average_price") or 0)
             instrument = self._instrument_for(exchange, symbol)
             tick_size = float((instrument or {}).get("tick_size") or 0)
         except (TypeError, ValueError):
             return await self._store_protection_degraded(
                 monitor.owner_id, symbol, product, mapping, tag,
-                "Updated average price or tick size is invalid", order_id,
+                "Updated instrument tick size is invalid", order_id,
             )
+        basis = self._resolve_auto_rm_basis(
+            monitor.owner_id,
+            current_position or {},
+            trades,
+            orders,
+            tick_size,
+            mapping,
+        )
+        if basis["status"] == "DEGRADED":
+            return await self._store_protection_degraded(
+                monitor.owner_id, symbol, product, mapping, tag,
+                str(basis["error"]), order_id,
+            )
+        average_price = float(basis["average_sell_price"])
         try:
             trigger, limit = protective_prices(
                 average_price,
@@ -2061,6 +3033,16 @@ class OrderExecutionRuntime:
             "average_price": average_price,
             "trigger": trigger,
             "limit": limit,
+            "basis_context": {
+                "basis_source": basis["basis_source"],
+                "basis_cycle_id": basis.get("basis_cycle_id"),
+                "basis_cycle_started_at": basis.get("basis_cycle_started_at"),
+                "basis_fill_count": int(basis.get("basis_fill_count") or 0),
+                "broker_average_sell_price": basis.get(
+                    "broker_average_sell_price"
+                ),
+                "basis_warning": basis.get("warning"),
+            },
         }
 
     async def _ensure_protective_order(
@@ -2075,6 +3057,8 @@ class OrderExecutionRuntime:
         existing: dict | None,
         mapping: dict | None,
         settings: Mapping[str, Any],
+        *,
+        basis_context: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         symbol = str(position.get("tradingsymbol") or "")
         exchange = str(position.get("exchange") or "")
@@ -2082,6 +3066,8 @@ class OrderExecutionRuntime:
         retry_count = int((mapping or {}).get("retry_count") or 0)
         changed_order: Mapping[str, Any] | None = None
         mapping_status = str((mapping or {}).get("status") or "")
+        include_basis_context = basis_context is not None
+        basis_context = dict(basis_context or {})
         if mapping_status == "PAUSED_BY_USER":
             return {
                 "status": "PAUSED_BY_USER",
@@ -2138,8 +3124,46 @@ class OrderExecutionRuntime:
             changed_order = existing
             existing = None
         if existing:
-            remaining = int(existing.get("pending_quantity") or 0)
+            reported_pending = existing.get("pending_quantity")
+            remaining = int(
+                reported_pending
+                if reported_pending is not None
+                else max(
+                    int(existing.get("quantity") or 0)
+                    - int(existing.get("filled_quantity") or 0),
+                    0,
+                )
+            )
             same_trigger = abs(float(existing.get("trigger_price") or 0) - trigger) < 1e-8
+            if (
+                str(existing.get("status") or "").upper() == "OPEN PENDING"
+                and remaining == quantity
+                and same_trigger
+            ):
+                await self._store_protection(
+                    monitor.owner_id,
+                    symbol,
+                    product,
+                    {
+                        "quantity": quantity,
+                        "exchange": exchange,
+                        "average_sell_price": average_price,
+                        "trigger_price": trigger,
+                        "limit_price": limit,
+                        "order_tag": tag,
+                        "broker_order_id": existing.get("order_id"),
+                        "status": "PENDING",
+                        "retry_count": int((mapping or {}).get("retry_count") or 0),
+                        "replacement_pending": False,
+                        "updated_at": datetime.now(timezone.utc),
+                    },
+                )
+                return {
+                    "status": "PENDING",
+                    "broker_order_id": str(existing.get("order_id") or ""),
+                    "quantity": quantity,
+                    "error": "Kite accepted the protective stop; broker confirmation is still pending",
+                }
             if remaining == quantity and same_trigger and str(existing.get("status", "")).upper() in (
                 "OPEN", "TRIGGER PENDING"
             ):
@@ -2209,12 +3233,13 @@ class OrderExecutionRuntime:
                 },
             )
             try:
-                await asyncio.to_thread(
-                    monitor.context["kite"].cancel_order,
+                await self._kite_request(
+                    monitor,
+                    "cancel_order",
                     variety=str(existing.get("variety") or "regular"),
                     order_id=str(existing.get("order_id")),
                 )
-                latest = await asyncio.to_thread(monitor.context["kite"].orders)
+                latest = await self._kite_request(monitor, "orders")
             except Exception as exc:
                 return await self._store_protection_failure(
                     monitor.owner_id, symbol, product, mapping, tag, type(exc).__name__
@@ -2274,6 +3299,9 @@ class OrderExecutionRuntime:
             average_price = float(refreshed["average_price"])
             trigger = float(refreshed["trigger"])
             limit = float(refreshed["limit"])
+            refreshed_basis = refreshed.get("basis_context")
+            if isinstance(refreshed_basis, Mapping):
+                basis_context = dict(refreshed_basis)
         if not self.order_session_open_provider():
             await self._store_protection(
                 monitor.owner_id,
@@ -2306,12 +3334,17 @@ class OrderExecutionRuntime:
                 ),
                 "quantity": quantity,
             }
-        failure_mapping = {**(mapping or {}), "retry_count": retry_count}
+        failure_mapping = {
+            **(mapping or {}),
+            "retry_count": retry_count,
+            "broker_order_id": None,
+        }
         if retry_count >= 3:
             return {
                 "status": "REJECTED",
                 "error": "Protective-order retry limit reached",
             }
+        submission_tag = self._new_protective_order_tag(tag)
         submitted_at = datetime.now(timezone.utc)
         await self._store_protection(
             monitor.owner_id,
@@ -2323,7 +3356,8 @@ class OrderExecutionRuntime:
                 "average_sell_price": average_price,
                 "trigger_price": trigger,
                 "limit_price": limit,
-                "order_tag": tag,
+                "order_tag": submission_tag,
+                "broker_order_id": None,
                 "status": "SUBMITTING",
                 "retry_count": retry_count,
                 "replacement_pending": False,
@@ -2332,8 +3366,9 @@ class OrderExecutionRuntime:
             },
         )
         try:
-            order_id = await asyncio.to_thread(
-                monitor.context["kite"].place_order,
+            order_id = await self._place_order_with_rate_limit_retry(
+                monitor,
+                max_attempts=3 - retry_count,
                 variety="regular",
                 exchange=exchange,
                 tradingsymbol=symbol,
@@ -2344,7 +3379,17 @@ class OrderExecutionRuntime:
                 price=limit,
                 trigger_price=trigger,
                 validity="DAY",
-                tag=tag,
+                tag=submission_tag,
+            )
+        except _KitePlacementRateLimitError as exc:
+            failure_mapping["retry_count"] = retry_count + exc.attempts - 1
+            return await self._store_protection_failure(
+                monitor.owner_id,
+                symbol,
+                product,
+                failure_mapping,
+                submission_tag,
+                "Kite rate-limited the protective order; the order book confirmed it was not placed",
             )
         except Exception as exc:
             # Keep ambiguous broker submissions unresolved until order-book reconciliation.
@@ -2356,13 +3401,11 @@ class OrderExecutionRuntime:
                 exchange,
                 trigger,
                 limit,
-                tag,
+                submission_tag,
                 type(exc).__name__,
             )
         try:
-            history = await asyncio.to_thread(
-                monitor.context["kite"].order_history, str(order_id)
-            )
+            history = await self._kite_request(monitor, "order_history", str(order_id))
         except Exception as exc:
             return await self._store_protection_uncertain(
                 monitor.owner_id,
@@ -2372,7 +3415,7 @@ class OrderExecutionRuntime:
                 exchange,
                 trigger,
                 limit,
-                tag,
+                submission_tag,
                 type(exc).__name__,
                 broker_order_id=str(order_id),
             )
@@ -2384,7 +3427,7 @@ class OrderExecutionRuntime:
                 symbol,
                 product,
                 failure_mapping,
-                tag,
+                submission_tag,
                 str(latest.get("status_message") or "Broker did not accept the protective order"),
                 broker_order_id=str(order_id),
             )
@@ -2397,7 +3440,7 @@ class OrderExecutionRuntime:
                 exchange,
                 trigger,
                 limit,
-                tag,
+                submission_tag,
                 f"Broker returned an unverified protective-order state: {status or 'UNKNOWN'}",
                 broker_order_id=str(order_id),
             )
@@ -2411,7 +3454,7 @@ class OrderExecutionRuntime:
                 "average_sell_price": average_price,
                 "trigger_price": trigger,
                 "limit_price": limit,
-                "order_tag": tag,
+                "order_tag": submission_tag,
                 "broker_order_id": str(order_id),
                 "status": "PROTECTED",
                 "retry_count": retry_count,
@@ -2424,6 +3467,11 @@ class OrderExecutionRuntime:
             "status": "PROTECTED",
             "broker_order_id": str(order_id),
             "quantity": quantity,
+            **(
+                {"basis_context": basis_context}
+                if include_basis_context and basis_context
+                else {}
+            ),
         }
 
     async def _store_protection_uncertain(
@@ -2583,36 +3631,69 @@ class OrderExecutionRuntime:
         tag: str | None,
         symbol: str | None,
         exchange: str | None,
+        product: str | None,
     ) -> dict | None:
+        mapped_tag = str((mapping or {}).get("order_tag") or "").upper()
+        stable_tag = str(tag or "").upper()
+
+        def is_protective_order(order: Mapping[str, Any]) -> bool:
+            return (
+                str(order.get("tradingsymbol") or "") == str(symbol or "")
+                and str(order.get("exchange") or "") == str(exchange or "")
+                and str(order.get("product") or "") == str(product or "")
+                and str(order.get("transaction_type") or "").upper() == "BUY"
+                and str(order.get("order_type") or "").upper() == "SL"
+            )
+
+        def prefer_active(rows: list[dict]) -> dict | None:
+            return next(
+                (
+                    order for order in rows
+                    if str(order.get("status") or "").upper()
+                    in ("OPEN", "OPEN PENDING", "TRIGGER PENDING")
+                ),
+                rows[0] if rows else None,
+            )
+
+        if mapped_tag:
+            mapped_orders = [
+                order for order in orders
+                if str(order.get("tag") or "").upper() == mapped_tag
+                and is_protective_order(order)
+            ]
+            if mapped_orders:
+                return prefer_active(mapped_orders)
+
         broker_id = str((mapping or {}).get("broker_order_id") or "")
         if broker_id:
             mapped_order = next(
-                (order for order in orders if str(order.get("order_id")) == broker_id),
+                (
+                    order for order in orders
+                    if str(order.get("order_id") or "") == broker_id
+                    and is_protective_order(order)
+                ),
                 None,
             )
             if mapped_order:
                 return mapped_order
-        matching_orders = []
-        for order in orders:
-            if (
-                tag
-                and order.get("tag") == tag
-                and str(order.get("tradingsymbol") or "") == str(symbol or "")
-                and str(order.get("exchange") or "") == str(exchange or "")
-                and str(order.get("transaction_type") or "").upper() == "BUY"
-                and str(order.get("order_type") or "").upper() == "SL"
-            ):
-                matching_orders.append(order)
+        if mapped_tag and stable_tag and mapped_tag != stable_tag:
+            return None
+
+        stable_tag_prefix = stable_tag[:11]
+        matching_orders = [
+            order for order in orders
+            if stable_tag
+            and str(order.get("tag") or "").upper().startswith(stable_tag_prefix)
+            and is_protective_order(order)
+        ]
         if not matching_orders:
             return None
-        return next(
-            (
-                order for order in matching_orders
-                if str(order.get("status") or "").upper()
-                in ("OPEN", "TRIGGER PENDING")
-            ),
-            matching_orders[0],
-        )
+        return prefer_active(matching_orders)
+
+    @staticmethod
+    def _new_protective_order_tag(stable_tag: str) -> str:
+        # A unique suffix keeps 429 checks from matching an older stop for this contract.
+        return f"{stable_tag[:11]}{uuid.uuid4().hex[:9].upper()}"
 
     def _instrument_map(self) -> dict[tuple[str, str], dict[str, Any]]:
         now = time.monotonic()
@@ -2667,7 +3748,7 @@ class OrderExecutionRuntime:
                 if not callable(instruments_method):
                     raise RuntimeError("Account Kite client cannot load instruments")
                 rows = await asyncio.wait_for(
-                    asyncio.to_thread(instruments_method, exchange),
+                    self._kite_request(monitor, "instruments", exchange),
                     timeout=30,
                 )
                 refreshed = {
@@ -2764,6 +3845,302 @@ class OrderExecutionRuntime:
         quantity = int(trade.get("quantity") or 0)
         transaction = str(trade.get("transaction_type") or "").upper()
         return quantity if transaction == "BUY" else -quantity if transaction == "SELL" else 0
+
+    def _resolve_auto_rm_basis(
+        self,
+        owner_id: str,
+        position: Mapping[str, Any],
+        trades: list[dict],
+        orders: list[dict],
+        tick_size: float,
+        mapping: dict | None,
+    ) -> dict[str, Any]:
+        """Use verified fills after a flat boundary instead of a stale net average."""
+        exchange = str(position.get("exchange") or "").upper()
+        symbol = str(position.get("tradingsymbol") or "").upper()
+        product = str(position.get("product") or "")
+
+        def degraded(error: str) -> dict[str, Any]:
+            return {"status": "DEGRADED", "error": error}
+
+        def broker_basis() -> dict[str, Any]:
+            broker_average = self._valid_broker_average(position)
+            if broker_average is None:
+                return degraded("Broker average sell price is unavailable")
+            prior_cycle_id = (
+                None
+                if (mapping or {}).get("status") == "CLOSED"
+                else (mapping or {}).get("basis_cycle_id")
+            )
+            return {
+                "status": "BROKER_AVERAGE",
+                "average_sell_price": broker_average,
+                "broker_average_sell_price": broker_average,
+                "basis_source": "kite_net_average",
+                "basis_cycle_id": prior_cycle_id,
+                "basis_cycle_started_at": None,
+                "basis_fill_count": 0,
+            }
+
+        try:
+            current_quantity_decimal = Decimal(str(position.get("quantity") or 0))
+            if (
+                not current_quantity_decimal.is_finite()
+                or current_quantity_decimal != current_quantity_decimal.to_integral_value()
+                or current_quantity_decimal >= 0
+            ):
+                return degraded("Auto RM could not verify an integer net short quantity")
+            current_quantity = int(current_quantity_decimal)
+        except (InvalidOperation, TypeError, ValueError):
+            return degraded("Auto RM could not verify an integer net short quantity")
+
+        matching_order_fills: dict[str, int] = {}
+        for order in orders:
+            if (
+                str(order.get("exchange") or "").upper() != exchange
+                or str(order.get("tradingsymbol") or "").upper() != symbol
+            ):
+                continue
+            order_product = str(order.get("product") or "")
+            raw_filled = order.get("filled_quantity")
+            if raw_filled is None and str(order.get("status") or "").upper() == "COMPLETE":
+                raw_filled = order.get("quantity") or 0
+            try:
+                filled = Decimal(str(raw_filled or 0))
+                if (
+                    not filled.is_finite()
+                    or filled < 0
+                    or filled != filled.to_integral_value()
+                ):
+                    return degraded("Kite returned an invalid filled order quantity")
+                filled_quantity = int(filled)
+            except (InvalidOperation, TypeError, ValueError):
+                return degraded("Kite returned an invalid filled order quantity")
+            if not filled_quantity:
+                continue
+            if not order_product:
+                return degraded(
+                    "A filled Kite order is missing its product; cycle fills cannot be matched safely"
+                )
+            if order_product != product:
+                continue
+            order_id = str(order.get("order_id") or "")
+            if not order_id:
+                return degraded("A filled Kite order is missing its order ID")
+            matching_order_fills[order_id] = (
+                matching_order_fills.get(order_id, 0) + filled_quantity
+            )
+
+        matching_trades: list[dict[str, Any]] = []
+        trade_fills_by_order: dict[str, int] = {}
+        for trade in trades:
+            if (
+                str(trade.get("exchange") or "").upper() != exchange
+                or str(trade.get("tradingsymbol") or "").upper() != symbol
+            ):
+                continue
+            trade_product = str(trade.get("product") or "")
+            if not trade_product:
+                return degraded(
+                    "A Kite trade is missing its product; cycle fills cannot be matched safely"
+                )
+            if trade_product != product:
+                continue
+            transaction = str(trade.get("transaction_type") or "").upper()
+            if transaction not in ("BUY", "SELL"):
+                return degraded("Kite returned an unknown transaction type for a matching fill")
+            order_id = str(trade.get("order_id") or "")
+            if not order_id:
+                return degraded("A matching Kite fill is missing its order ID")
+            try:
+                quantity_decimal = Decimal(str(trade.get("quantity") or 0))
+                if (
+                    not quantity_decimal.is_finite()
+                    or quantity_decimal <= 0
+                    or quantity_decimal != quantity_decimal.to_integral_value()
+                ):
+                    return degraded("Kite returned an invalid matching trade fill")
+            except (InvalidOperation, TypeError, ValueError):
+                return degraded("Kite returned an invalid matching trade fill")
+            quantity = int(quantity_decimal)
+            matching_trades.append({
+                "order_id": order_id,
+                "trade_id": str(trade.get("trade_id") or trade.get("fill_id") or ""),
+                "transaction_type": transaction,
+                "quantity": quantity,
+                "raw_price": trade.get("price") or trade.get("average_price"),
+                "raw_time": (
+                    trade.get("exchange_timestamp")
+                    or trade.get("fill_timestamp")
+                    or trade.get("order_timestamp")
+                ),
+            })
+            trade_fills_by_order[order_id] = (
+                trade_fills_by_order.get(order_id, 0) + quantity
+            )
+
+        if not matching_order_fills and not matching_trades:
+            return broker_basis()
+
+        all_order_ids = set(matching_order_fills) | set(trade_fills_by_order)
+        if any(
+            matching_order_fills.get(order_id, 0)
+            != trade_fills_by_order.get(order_id, 0)
+            for order_id in all_order_ids
+        ):
+            return degraded(
+                "Kite order filled quantities do not match its trade book; "
+                "no stop basis was inferred"
+            )
+
+        signed_fills = sum(
+            fill["quantity"]
+            if fill["transaction_type"] == "BUY"
+            else -fill["quantity"]
+            for fill in matching_trades
+        )
+        opening_quantity = current_quantity - signed_fills
+        fill_sides = {fill["transaction_type"] for fill in matching_trades}
+        if len(fill_sides) <= 1 and opening_quantity < 0:
+            return broker_basis()
+
+        for fill in matching_trades:
+            if not fill["trade_id"]:
+                return degraded("A matching Kite fill is missing a stable broker ID")
+            try:
+                price_decimal = Decimal(str(fill["raw_price"] or 0))
+                if not price_decimal.is_finite() or price_decimal <= 0:
+                    return degraded("Kite returned an invalid matching trade fill")
+                fill_time = self._event_time(fill["raw_time"])
+                if fill_time is None:
+                    return degraded(
+                        "A matching Kite fill has no usable timestamp for cycle ordering"
+                    )
+            except (InvalidOperation, TypeError, ValueError):
+                return degraded("Kite returned an invalid matching trade fill")
+            fill["price"] = price_decimal
+            fill["time"] = fill_time
+
+        matching_trades.sort(
+            key=lambda row: (row["time"], row["order_id"], row["trade_id"])
+        )
+        sides_by_time: dict[datetime, set[str]] = {}
+        for fill in matching_trades:
+            sides_by_time.setdefault(fill["time"], set()).add(
+                fill["transaction_type"]
+            )
+        if any(len(sides) > 1 for sides in sides_by_time.values()):
+            return degraded(
+                "Opposing Kite fills share a timestamp; the flat/reopen order is ambiguous"
+            )
+
+        quantity = opening_quantity
+        average: Decimal | None = None
+        cycle_start_fill_id: str | None = None
+        cycle_started_at: datetime | None = None
+        cycle_fill_count = 0
+
+        for fill in matching_trades:
+            fill_quantity = fill["quantity"]
+            price = fill["price"]
+            if fill["transaction_type"] == "BUY":
+                if quantity < 0:
+                    closing_quantity = min(fill_quantity, abs(quantity))
+                    quantity += closing_quantity
+                    if quantity == 0:
+                        average = None
+                        cycle_start_fill_id = None
+                        cycle_started_at = None
+                        cycle_fill_count = 0
+                    if fill_quantity > closing_quantity:
+                        quantity = fill_quantity - closing_quantity
+                else:
+                    quantity += fill_quantity
+                continue
+
+            if quantity < 0:
+                if average is not None:
+                    short_quantity = abs(quantity)
+                    average = (
+                        average * short_quantity + price * fill_quantity
+                    ) / (short_quantity + fill_quantity)
+                    cycle_fill_count += 1
+                quantity -= fill_quantity
+            elif quantity == 0:
+                quantity = -fill_quantity
+                average = price
+                cycle_start_fill_id = fill["trade_id"]
+                cycle_started_at = fill["time"]
+                cycle_fill_count = 1
+            else:
+                quantity -= fill_quantity
+                if quantity < 0:
+                    average = price
+                    cycle_start_fill_id = fill["trade_id"]
+                    cycle_started_at = fill["time"]
+                    cycle_fill_count = 1
+
+        if quantity != current_quantity:
+            return degraded(
+                "Replayed Kite fills do not reconcile to the current net position"
+            )
+        if quantity >= 0 or average is None:
+            return broker_basis()
+        if not cycle_start_fill_id or cycle_started_at is None:
+            return degraded("The reopened short cycle has no stable opening fill")
+
+        cycle_id = hashlib.sha256(
+            "|".join((
+                owner_id,
+                exchange,
+                symbol,
+                product,
+                cycle_start_fill_id,
+            )).encode("utf-8")
+        ).hexdigest()[:24]
+        effective_average = float(average)
+        broker_average = self._valid_broker_average(position)
+        warning = None
+        if broker_average is None:
+            warning = (
+                "Kite's average sell price is unavailable; stop pricing uses "
+                "the verified post-flat fill VWAP"
+            )
+        else:
+            try:
+                tolerance = max(
+                    Decimal("0.00005"),
+                    Decimal(str(tick_size)) / Decimal(2),
+                )
+                if abs(Decimal(str(broker_average)) - average) > tolerance:
+                    warning = (
+                        f"Kite average ₹{broker_average:.4f} differs from the "
+                        f"verified reopened-cycle fill VWAP ₹{effective_average:.4f}; "
+                        "stop pricing uses the reconciled fill VWAP"
+                    )
+            except (InvalidOperation, TypeError, ValueError):
+                warning = (
+                    "Kite's average sell price or instrument tick is invalid; "
+                    "stop pricing uses the verified post-flat fill VWAP"
+                )
+        return {
+            "status": "RECONCILED",
+            "average_sell_price": effective_average,
+            "broker_average_sell_price": broker_average,
+            "basis_source": "trade_fills_after_flat",
+            "basis_cycle_id": cycle_id,
+            "basis_cycle_started_at": cycle_started_at.isoformat(),
+            "basis_fill_count": cycle_fill_count,
+            "warning": warning,
+        }
+
+    @staticmethod
+    def _valid_broker_average(position: Mapping[str, Any]) -> float | None:
+        try:
+            average = float(position.get("average_price") or 0)
+        except (TypeError, ValueError):
+            return None
+        return average if math.isfinite(average) and average > 0 else None
 
     def _event_time(self, value: Any) -> datetime | None:
         if isinstance(value, datetime):

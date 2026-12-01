@@ -122,6 +122,12 @@ async def test_order_execution_audit_reads_only_admin_records_and_broker_snapsho
     start = datetime(2026, 11, 23, 18, 30, tzinfo=timezone.utc)
     end = datetime(2026, 11, 24, 18, 30, tzinfo=timezone.utc)
     kite = _Kite()
+    queued_reads = []
+
+    async def queued_broker_read(owner_id, context, method):
+        queued_reads.append((owner_id, context["kite"], method))
+        return kite.orders() if method == "orders" else kite.trades()
+
     monkeypatch.setattr(
         server,
         "_order_execution_audit_day_window",
@@ -132,6 +138,11 @@ async def test_order_execution_audit_reads_only_admin_records_and_broker_snapsho
         server,
         "_order_execution_account_context",
         lambda owner_id: _account_context(owner_id, kite),
+    )
+    monkeypatch.setattr(
+        server,
+        "order_execution_runtime",
+        SimpleNamespace(read_audit_broker_method=queued_broker_read),
     )
     monkeypatch.setattr(
         server,
@@ -200,6 +211,10 @@ async def test_order_execution_audit_reads_only_admin_records_and_broker_snapsho
     assert len(result["protections"]) == 1
     assert result["broker_snapshot"]["orders_available"] is True
     assert result["broker_snapshot"]["trades_available"] is True
+    assert queued_reads == [
+        ("admin-owner", kite, "orders"),
+        ("admin-owner", kite, "trades"),
+    ]
     assert {row["order_id"] for row in result["broker_snapshot"]["orders"]} == {
         "trigger-1", "exit-1", "stop-1",
     }
