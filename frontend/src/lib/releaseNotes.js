@@ -4,6 +4,26 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.74",
+    date: "2026-12-01",
+    user: [
+      "The Overnight Gap Brief now recognizes session OI for enabled indices even when a disabled index has no snapshot.",
+    ],
+    admin: [
+      "Overnight OI evidence requests follow Dashboard enabled indices; missing data for disabled indices no longer invalidates the enabled-index evidence check.",
+    ],
+  },
+  {
+    version: "24.73",
+    date: "2026-12-01",
+    user: [
+      "Trade Journal summary dates now follow the month selected in the calendar, including year-heatmap month picks.",
+    ],
+    admin: [
+      "Changing the viewed month refreshes period totals for that month; the current month ends at today's IST date, while completed months use the full month.",
+    ],
+  },
+  {
     version: "24.72",
     date: "2026-12-01",
     user: [

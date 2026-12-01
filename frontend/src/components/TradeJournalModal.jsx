@@ -212,10 +212,10 @@ export default function TradeJournalModal({
   memberMode = false,
   refreshIntervalMs = 60_000,
 }) {
-  const now = useMemo(() => new Date(), []);
+  const initialToday = useMemo(() => todayIstYmd(), []);
   const walkthroughMode = isSiteWalkthroughPath();
-  const [year, setYear] = useState(() => now.getFullYear());
-  const [month, setMonth] = useState(() => now.getMonth() + 1);
+  const [year, setYear] = useState(() => Number(initialToday.slice(0, 4)));
+  const [month, setMonth] = useState(() => Number(initialToday.slice(5, 7)));
   const [tab, setTab] = useState("calendar");
   const [localArchive, setLocalArchive] = useState(null);
   const [archiveView, setArchiveView] = useState(false);
@@ -234,11 +234,8 @@ export default function TradeJournalModal({
   const [tradeCycleSettingSaving, setTradeCycleSettingSaving] = useState(false);
   const [tradeCycleSettingError, setTradeCycleSettingError] = useState("");
   const [tradeCycleSettingRetry, setTradeCycleSettingRetry] = useState(0);
-  const [periodFrom, setPeriodFrom] = useState(() => {
-    const t = new Date();
-    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-01`;
-  });
-  const [periodTo, setPeriodTo] = useState(() => todayIstYmd());
+  const [periodFrom, setPeriodFrom] = useState(() => `${initialToday.slice(0, 7)}-01`);
+  const [periodTo, setPeriodTo] = useState(() => initialToday);
   const [periodIndex, setPeriodIndex] = useState("ALL");
   const [periodData, setPeriodData] = useState(null);
   const [periodLoading, setPeriodLoading] = useState(false);
@@ -422,19 +419,29 @@ export default function TradeJournalModal({
     let y = year;
     if (m < 1) { m = 12; y -= 1; }
     if (m > 12) { m = 1; y += 1; }
+    selectCalendarMonth(y, m);
+  };
+
+  const goThisMonth = () => {
+    const t = todayIstYmd();
+    setArchiveView(false);
+    selectCalendarMonth(Number(t.slice(0, 4)), Number(t.slice(5, 7)), { syncPeriod: true });
+  };
+
+  const selectCalendarMonth = (y, m, { syncPeriod = !archiveView } = {}) => {
     setYear(y);
     setMonth(m);
     setSelected(null);
     setDayDoc(null);
-  };
-
-  const goThisMonth = () => {
-    if (archiveView) setArchiveView(false);
-    const t = data?.today || todayIstYmd();
-    setYear(Number(t.slice(0, 4)));
-    setMonth(Number(t.slice(5, 7)));
-    setSelected(null);
-    setDayDoc(null);
+    if (syncPeriod) {
+      const monthStart = `${y}-${String(m).padStart(2, "0")}-01`;
+      const monthEndDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const monthEnd = `${y}-${String(m).padStart(2, "0")}-${String(monthEndDay).padStart(2, "0")}`;
+      const today = todayIstYmd();
+      setPeriodFrom(monthStart);
+      setPeriodTo(today.slice(0, 7) === monthStart.slice(0, 7) ? today : monthEnd);
+      setPeriodData(null);
+    }
   };
 
   const applyDayPayload = useCallback((iso, d, { preserveNotes = false } = {}) => {
@@ -674,8 +681,7 @@ export default function TradeJournalModal({
     if (!next || next === selected) return;
     const [y, m] = next.split("-").map(Number);
     if (y !== year || m !== month) {
-      setYear(y);
-      setMonth(m);
+      selectCalendarMonth(y, m);
       await loadMonth(y, m);
     }
     await loadDay(next);
@@ -954,7 +960,10 @@ export default function TradeJournalModal({
                   <input
                     type="date"
                     value={periodFrom}
-                    onChange={(e) => setPeriodFrom(e.target.value)}
+                    onChange={(e) => {
+                      setPeriodData(null);
+                      setPeriodFrom(e.target.value);
+                    }}
                     className="mt-0.5 block h-11 sm:h-8 w-full min-w-0 max-w-full rounded-lg sm:rounded-md border border-slate-200 bg-white px-3 sm:px-2 text-base sm:text-[13px] font-medium text-slate-800"
                     data-testid="journal-period-from"
                   />
@@ -964,7 +973,10 @@ export default function TradeJournalModal({
                   <input
                     type="date"
                     value={periodTo}
-                    onChange={(e) => setPeriodTo(e.target.value)}
+                    onChange={(e) => {
+                      setPeriodData(null);
+                      setPeriodTo(e.target.value);
+                    }}
                     className="mt-0.5 block h-11 sm:h-8 w-full min-w-0 max-w-full rounded-lg sm:rounded-md border border-slate-200 bg-white px-3 sm:px-2 text-base sm:text-[13px] font-medium text-slate-800"
                     data-testid="journal-period-to"
                   />
@@ -1476,7 +1488,7 @@ export default function TradeJournalModal({
                     <button
                       key={m}
                       type="button"
-                      onClick={() => { setMonth(i + 1); setTab("calendar"); }}
+                      onClick={() => { selectCalendarMonth(year, i + 1); setTab("calendar"); }}
                       className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-left shadow-sm"
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -1519,7 +1531,7 @@ export default function TradeJournalModal({
                           <button
                             type="button"
                             className="hover:text-emerald-700 hover:underline"
-                            onClick={() => { setMonth(i + 1); setTab("calendar"); }}
+                            onClick={() => { selectCalendarMonth(year, i + 1); setTab("calendar"); }}
                             title={`Open ${m} on Calendar`}
                           >
                             {m}

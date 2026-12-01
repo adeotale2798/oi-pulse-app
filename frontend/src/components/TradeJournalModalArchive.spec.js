@@ -142,8 +142,16 @@ jest.mock("@/lib/holidays", () => ({
   isHoliday: () => null,
   isJournalSessionDayIST: () => true,
   isSpecialSessionIST: () => false,
-  nextTradingDayIST: (day) => day,
-  previousTradingDayIST: (day) => day,
+  nextTradingDayIST: (day) => {
+    const date = new Date(`${day}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + 1);
+    return date.toISOString().slice(0, 10);
+  },
+  previousTradingDayIST: (day) => {
+    const date = new Date(`${day}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - 1);
+    return date.toISOString().slice(0, 10);
+  },
 }));
 
 jest.mock("@/lib/journalYearHeat", () => ({
@@ -282,6 +290,79 @@ describe("TradeJournalModal local archive calendar", () => {
     expect(fetchJournalMonth).toHaveBeenCalledTimes(2);
     expect(fetchJournalPeriod).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[data-testid="journal-refresh-status"]').textContent).toContain("Journal refreshed");
+  });
+
+  it("syncs the reporting dates and totals range with the selected calendar month", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-12-01T10:00:00+05:30"));
+    fetchJournalPeriod.mockImplementation(async (from, to, index) => ({
+      from,
+      to,
+      index,
+      indices: [],
+      stats: { booked_pnl: from === "2026-11-01" ? 110 : 120 },
+    }));
+
+    await act(async () => root.render(
+      <TradeJournalModal open onOpenChange={() => {}} />,
+    ));
+
+    expect(container.querySelector('[data-testid="journal-period-from"]').value).toBe("2026-12-01");
+    expect(container.querySelector('[data-testid="journal-period-to"]').value).toBe("2026-12-01");
+
+    await act(async () => container.querySelector('[data-testid="journal-prev-month"]').click());
+
+    expect(container.querySelector('[data-testid="journal-month-label"]').textContent).toBe("November 2026");
+    expect(container.querySelector('[data-testid="journal-period-from"]').value).toBe("2026-11-01");
+    expect(container.querySelector('[data-testid="journal-period-to"]').value).toBe("2026-11-30");
+    expect(fetchJournalPeriod).toHaveBeenLastCalledWith("2026-11-01", "2026-11-30", "ALL");
+
+    await act(async () => container.querySelector('[data-testid="journal-next-month"]').click());
+
+    expect(container.querySelector('[data-testid="journal-month-label"]').textContent).toBe("December 2026");
+    expect(container.querySelector('[data-testid="journal-period-from"]').value).toBe("2026-12-01");
+    expect(container.querySelector('[data-testid="journal-period-to"]').value).toBe("2026-12-01");
+    expect(fetchJournalPeriod).toHaveBeenLastCalledWith("2026-12-01", "2026-12-01", "ALL");
+  });
+
+  it("syncs the reporting range when a month is opened from the year heatmap", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-12-01T10:00:00+05:30"));
+
+    await act(async () => root.render(
+      <TradeJournalModal open onOpenChange={() => {}} />,
+    ));
+    await act(async () => container.querySelector('[data-testid="journal-year-tab"]').click());
+    await act(async () => {
+      container.querySelector('[data-testid="journal-year-heatmap"] button').click();
+    });
+    await act(async () => {
+      container.querySelector('[title="Open Oct on Calendar"]').click();
+    });
+
+    expect(container.querySelector('[data-testid="journal-month-label"]').textContent).toBe("October 2025");
+    expect(container.querySelector('[data-testid="journal-period-from"]').value).toBe("2025-10-01");
+    expect(container.querySelector('[data-testid="journal-period-to"]').value).toBe("2025-10-31");
+    expect(fetchJournalPeriod).toHaveBeenLastCalledWith("2025-10-01", "2025-10-31", "ALL");
+  });
+
+  it("syncs the reporting range when day navigation crosses into another month", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-12-01T10:00:00+05:30"));
+    fetchJournalDay.mockImplementation(async (date) => ({ date, legs: [] }));
+
+    await act(async () => root.render(
+      <TradeJournalModal open onOpenChange={() => {}} />,
+    ));
+    await act(async () => container.querySelector('[data-testid="journal-cell-2026-12-01"]').click());
+    await act(async () => container.querySelector('[data-testid="journal-prev-day"]').click());
+    await act(async () => container.querySelector('[data-testid="journal-focus-date"]').click());
+
+    expect(container.querySelector('[data-testid="journal-month-label"]').textContent).toBe("November 2026");
+    expect(container.querySelector('[data-testid="journal-period-from"]').value).toBe("2026-11-01");
+    expect(container.querySelector('[data-testid="journal-period-to"]').value).toBe("2026-11-30");
+    expect(fetchJournalPeriod).toHaveBeenLastCalledWith("2026-11-01", "2026-11-30", "ALL");
+    expect(fetchJournalDay).toHaveBeenLastCalledWith("2026-11-30");
   });
 
   it("shows enabled and period-traded instruments as journal filters", async () => {

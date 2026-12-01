@@ -1,5 +1,13 @@
 # Changelog
 
+## V24.74 — 2026-12-01
+
+Fix the Overnight Gap Brief requesting session OI for disabled indices. The brief now checks evidence only for enabled desk indices, so unavailable snapshots for an index that is not on the desk no longer hide valid OI from the active indices.
+
+## V24.73 — 2026-12-01
+
+Sync the Trade Journal reporting date range with the selected calendar month so summary metrics match the visible month. Completed months use their full date range; the current month ends on today's IST date. Manual date-range editing and instrument filters remain available.
+
 ## V24.72 — 2026-12-01
 
 Keep the Next Holiday dashboard tile the same compact height as its neighboring tiles by moving the long-weekend label inline with the holiday name. Preserve the full “extra theta” hint in the tile tooltip.
