@@ -64,7 +64,9 @@ flowchart LR
 - Desk AI requests `/oi/{index}/change` only while `/market/status` reports
   `is_oi_polling: true`. Overnight Hold also reads `/oi/{index}/change` after
   polling closes so it can analyze the latest stored session snapshots; this is
-  read-only and does not restart polling or request new Kite data.
+  read-only and does not restart polling or request new Kite data. It limits
+  session-OI evidence to the enabled desk indices, so a disabled index without
+  stored snapshots cannot invalidate otherwise complete evidence.
 - Domain JS: `frontend/src/lib/` — `universe.js`, `positionPayoff.js`, `holidays.js`, `journalYearHeat.js`, `indexEventsApi.js`.
 - Trade Journal archive imports are parsed and held in browser-tab memory; the imported cycle-ledger calendar is visibly separate from saved `trade_journal` P&L and never posts archive contents to the API.
 - While the saved Trade Journal is open, its month and period totals refresh on the configured Positions cadence; selected current-day P&L refreshes without overwriting in-progress notes, and the UI shows the last refresh or a stale-data warning. Admins can use **Sync now** to force-fetch Kite positions and charges, persist the snapshot through the existing journal rules, and refresh the visible views.

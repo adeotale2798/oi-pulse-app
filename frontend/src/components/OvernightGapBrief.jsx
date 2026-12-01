@@ -474,8 +474,18 @@ export default function OvernightGapBrief({
 
   const loadBiases = useCallback(async () => {
     if (!active || minimized) return;
-    const names = overnightBiasIndices(ist.weekday, activeIndex);
-    if (!names.length) return;
+    const enabled = new Set(
+      (Array.isArray(indices) ? indices : DESK_IDS)
+        .map((index) => String(index || "").toUpperCase()),
+    );
+    // Disabled indices have no guaranteed session snapshots and must not block desk evidence.
+    const names = overnightBiasIndices(ist.weekday, activeIndex)
+      .filter((index) => enabled.has(index));
+    if (!names.length) {
+      setBiases([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const rows = [];
@@ -504,7 +514,7 @@ export default function OvernightGapBrief({
     } finally {
       setLoading(false);
     }
-  }, [active, minimized, activeIndex, ist.weekday]);
+  }, [active, minimized, activeIndex, ist.weekday, indices]);
 
   const loadIndexImpacts = useCallback(async () => {
     if (!active || minimized) return;

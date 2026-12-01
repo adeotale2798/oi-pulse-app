@@ -94,4 +94,43 @@ describe("OvernightGapBrief", () => {
     expect(container.querySelector('[data-testid="overnight-gap-advice"]')?.textContent)
       .not.toContain("Session OI evidence is missing or incomplete");
   });
+
+  it("uses only enabled indices when checking session OI evidence", async () => {
+    fetchOIChange.mockImplementation((idx) => (
+      idx === "NIFTY"
+        ? Promise.resolve({
+          current: {
+            timestamp: "2026-11-27T15:30:00+05:30",
+            strikes: [{ strike: 100, ce_oi: 1100, pe_oi: 2000 }],
+          },
+          also_windows: {
+            session: {
+              minutes: 375,
+              previous: {
+                timestamp: "2026-11-27T09:15:00+05:30",
+                strikes: [{ strike: 100, ce_oi: 1000, pe_oi: 1000 }],
+              },
+            },
+          },
+          data_status: { label: "Last session" },
+        })
+        : Promise.reject(new Error("Index is disabled"))
+    ));
+
+    await act(async () => {
+      root.render(<OvernightGapBrief isAdmin indices={["NIFTY"]} activeIndex="NIFTY" />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fetchOIChange).toHaveBeenCalledTimes(1);
+    expect(fetchOIChange).toHaveBeenCalledWith("NIFTY", 15, { also: "session" });
+    expect(container.querySelector('[data-testid="overnight-gap-verdict"]')?.textContent)
+      .not.toContain("Check live OI data");
+  });
 });

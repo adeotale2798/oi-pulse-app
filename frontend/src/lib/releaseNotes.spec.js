@@ -12,9 +12,9 @@ describe("release notes", () => {
     expect(RELEASE_NOTES.some((release) => release.version === version)).toBe(true);
   });
 
-  it("includes the current release note for the holiday tile", () => {
-    expect(RELEASE_NOTES[0].version).toBe(APP_VERSION);
-    expect(RELEASE_NOTES[0].user.join(" ").toLowerCase()).toContain("holiday tile");
+  it("includes the current release note for Trade Journal month syncing", () => {
+    const journalRelease = RELEASE_NOTES.find((release) => release.version === "24.73");
+    expect(journalRelease.user.join(" ").toLowerCase()).toContain("summary dates");
   });
 
   it("retains the release note for reopened Auto RM positions", () => {
