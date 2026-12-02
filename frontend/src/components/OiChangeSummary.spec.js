@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import OiChangeSummary from "./OiChangeSummary";
+import OiChangeSummary, { OiChangeValues } from "./OiChangeSummary";
 
 jest.mock("@/components/ui/button", () => {
   const ReactModule = require("react");
@@ -25,7 +25,7 @@ describe("OiChangeSummary", () => {
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
 
-  it("shows call/put OI changes, baseline percentages, and spot context", () => {
+  it("shows timeframe, last-pull, PCR, and spot context", () => {
     act(() => root.render(
       <OiChangeSummary
         summary={{ ce: 12500, pe: -7500, cePct: 2.5, pePct: -1.25 }}
@@ -50,11 +50,21 @@ describe("OiChangeSummary", () => {
     ));
 
     expect(container.querySelector('[data-testid="change-summary"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="summary-ce"]').textContent).toContain("+12500");
-    expect(container.querySelector('[data-testid="summary-ce"]').textContent).toContain("2.50% of starting OI");
-    expect(container.querySelector('[data-testid="summary-pe"]').textContent).toContain("-7500");
-    expect(container.querySelector('[data-testid="summary-pe"]').textContent).toContain("-1.25% of starting OI");
+    expect(container.querySelector('[data-testid="summary-ce-change"]').textContent).toContain("+12500");
+    expect(container.querySelector('[data-testid="summary-ce-change"]').title).toContain("2.50% of starting OI");
+    expect(container.querySelector('[data-testid="summary-ce-change"]').className).toContain("text-rose-600");
+    expect(container.querySelector('[data-testid="summary-ce-change"]').className).toContain("font-bold");
+    expect(container.querySelector('[data-testid="summary-ce"]').firstElementChild.textContent).toBe("Call OI change:");
+    expect(container.querySelector('[data-testid="summary-ce"]').firstElementChild.className).toContain("text-slate-500");
+    expect(container.querySelector('[data-testid="summary-ce-percent"]').textContent).toBe("2.50% of starting OI");
+    expect(container.querySelector('[data-testid="summary-ce-percent"]').className).toContain("text-[9px]");
+    expect(container.querySelector('[data-testid="summary-ce-percent"] span').className).toContain("hidden");
+    expect(container.querySelector('[data-testid="summary-pe-change"]').textContent).toContain("-7500");
+    expect(container.querySelector('[data-testid="summary-pe-change"]').title).toContain("-1.25% of starting OI");
+    expect(container.querySelector('[data-testid="summary-pe-percent"]').textContent).toBe("-1.25% of starting OI");
     expect(container.querySelector('[data-testid="change-summary-title"]').textContent).toContain("Mon 30 Nov");
+    expect(container.querySelector('[data-testid="change-summary-title"] .md\\:hidden').textContent).toContain("OI Change");
+    expect(container.querySelector('[data-testid="change-summary-title"] .hidden.md\\:inline').textContent).toContain("Mon 30 Nov");
     expect(container.querySelector('[data-testid="pcr-pill"]').textContent).toContain("1.05");
     expect(container.querySelector('[data-testid="last-pull-change"]').textContent).toContain("PE +925100");
     expect(container.querySelector('[data-testid="summary-price-prev"]').textContent).toContain("25,800.00");
@@ -62,10 +72,52 @@ describe("OiChangeSummary", () => {
     expect(container.querySelector('[data-testid="summary-price-prev"]').previousElementSibling.className)
       .toContain("sm:w-44");
     expect(container.querySelector('[data-testid="summary-price-now"]').className).toContain("shrink-0");
-    expect(container.querySelector('[data-testid="oi-change-timeframe-controls"]').textContent).toContain("Last 15 mins");
+    expect(container.querySelector('[data-testid="oi-change-bottom-values"]').className).toContain("grid-cols-1");
+    expect(container.querySelector('[data-testid="oi-change-bottom-values"]').className).toContain("sm:grid-cols-2");
+    expect(container.querySelector('[data-testid="summary-ce"]').className).toContain("items-baseline");
+    expect(container.querySelector('[data-testid="summary-pe"]').className).toContain("items-baseline");
+    expect(
+      container.querySelector('[data-testid="summary-ce"]').compareDocumentPosition(
+        container.querySelector('[data-testid="summary-pe"]'),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     const timeframeControls = container.querySelector('[data-testid="oi-change-timeframe-controls"]');
+    expect(timeframeControls.textContent).toContain("Last 15m");
+    expect(timeframeControls.querySelector('[data-testid="tf-15"]').getAttribute("aria-label")).toBe("Last 15 minutes");
     const summaryContent = container.querySelector('[data-testid="change-summary"]');
     expect(timeframeControls.compareDocumentPosition(summaryContent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    act(() => root.render(
+      <OiChangeValues
+        summary={{ ce: 12500, pe: -7500, cePct: 2.5, pePct: -1.25 }}
+        historyReady
+        formatDelta={formatDelta}
+      />,
+    ));
+
+    expect(container.querySelector('[data-testid="header-ce-change"]').textContent).toContain("+12500");
+    expect(container.querySelector('[data-testid="oi-change-header-values"]').className).toContain("flex-col");
+    expect(container.querySelector('[data-testid="oi-change-header-values"]').className).toContain("sm:flex-row");
+    expect(container.querySelector('[data-testid="header-ce-change"] [title]').title).toContain("2.50% of starting OI");
+    expect(container.querySelector('[data-testid="header-ce-change"] [title]').className).toContain("text-rose-600");
+    expect(container.querySelector('[data-testid="header-pe-change"]').textContent).toContain("-7500");
+    expect(container.querySelector('[data-testid="header-pe-change"] [title]').className).toContain("text-rose-600");
+    expect(container.querySelector('[data-testid="header-pe-change"] [title]').title).toContain("-1.25% of starting OI");
+  });
+
+  it("uses side-aware colors for OI changes in both header and summary", () => {
+    act(() => root.render(
+      <OiChangeValues
+        summary={{ ce: -5121000, pe: 5121000, cePct: -1, pePct: 1 }}
+        historyReady
+        formatDelta={formatDelta}
+      />,
+    ));
+
+    expect(container.querySelector('[data-testid="header-ce-change"] [title]').className)
+      .toContain("text-emerald-600");
+    expect(container.querySelector('[data-testid="header-pe-change"] [title]').className)
+      .toContain("text-emerald-600");
   });
 
   it("marks partial history approximate and gives a clear empty-baseline state", () => {
@@ -82,8 +134,23 @@ describe("OiChangeSummary", () => {
       />,
     ));
 
-    expect(container.querySelector('[data-testid="summary-ce"]').textContent).toContain("≈ +1000");
     expect(container.querySelector('[data-testid="change-summary"]').textContent).toContain("history is still warming");
+    expect(container.querySelector('[data-testid="summary-ce-change"]').textContent).toContain("≈ +1000");
+    expect(container.querySelector('[data-testid="summary-pe-change"]').textContent).toContain("≈ +2000");
+
+    act(() => root.render(
+      <OiChangeValues
+        summary={{ ce: 1000, pe: 2000, cePct: 1, pePct: 2 }}
+        historyReady={false}
+        availableHistoryMin={3.5}
+        formatDelta={formatDelta}
+      />,
+    ));
+
+    expect(container.querySelector('[data-testid="header-ce-change"]').textContent).toContain("≈ +1000");
+    expect(container.querySelector('[data-testid="header-pe-change"]').textContent).toContain("≈ +2000");
+    expect(container.querySelector('[data-testid="header-ce-change"] [title]').title)
+      .toContain("Approximate · only 3.5 min of history");
 
     act(() => root.render(
       <OiChangeSummary
@@ -98,8 +165,15 @@ describe("OiChangeSummary", () => {
       />,
     ));
 
-    expect(container.querySelector('[data-testid="summary-ce"]').textContent).toContain("—");
     expect(container.querySelector('[data-testid="change-summary"]').textContent).toContain("Waiting for a prior snapshot");
+    expect(container.querySelector('[data-testid="summary-ce-change"]').textContent).toContain("—");
+
+    act(() => root.render(
+      <OiChangeValues summary={null} historyReady={false} formatDelta={formatDelta} />,
+    ));
+
+    expect(container.querySelector('[data-testid="header-ce-change"]').textContent).toContain("—");
+    expect(container.querySelector('[data-testid="header-ce-change"] [title]').title).toContain("Waiting for a prior snapshot");
   });
 
   it("explains when history storage failed instead of presenting it as warm-up", () => {
@@ -115,11 +189,24 @@ describe("OiChangeSummary", () => {
       />,
     ));
 
-    expect(container.querySelector('[data-testid="summary-ce"]').textContent).toContain("History temporarily unavailable");
     expect(container.querySelector('[data-testid="change-summary"]').textContent)
       .toContain("historical snapshots could not be read");
     expect(container.querySelector('[data-testid="change-summary"]').textContent)
       .not.toContain("Waiting for a prior snapshot");
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="summary-ce-change"]').title)
+      .toContain("Historical OI temporarily unavailable");
+
+    act(() => root.render(
+      <OiChangeValues
+        summary={null}
+        historyReady={false}
+        historyError
+        formatDelta={formatDelta}
+      />,
+    ));
+
+    expect(container.querySelector('[data-testid="header-ce-change"] [title]').title)
+      .toContain("Historical OI temporarily unavailable");
   });
 });

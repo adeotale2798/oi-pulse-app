@@ -4,6 +4,160 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "25.16",
+    date: "2026-12-02",
+    user: [
+      "The OI Change title mark is slightly larger on phones and now matches other dashboard page titles.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.15",
+    date: "2026-12-02",
+    user: [
+      "Selecting a phone timeframe no longer leaves the chosen tile obscured beneath the sticky bias strip.",
+    ],
+    admin: [
+      "Desktop timeframe scrolling and OI calculations are unchanged.",
+    ],
+  },
+  {
+    version: "25.14",
+    date: "2026-12-02",
+    user: [
+      "Minute timeframe buttons now use compact labels such as Last 1m; the 1 Hr and 3 Hrs labels stay as they were.",
+    ],
+    admin: [
+      "The 2 Hrs choice remains available on wider screens and hidden on phones.",
+    ],
+  },
+  {
+    version: "25.13",
+    date: "2026-12-02",
+    user: [
+      "Phone timeframe controls show three choices per row, with the two-hour option kept for wider screens.",
+    ],
+    admin: [
+      "All existing timeframe values and OI calculations remain unchanged.",
+    ],
+  },
+  {
+    version: "25.12",
+    date: "2026-12-02",
+    user: [
+      "Phone OI Change shows Call and Put totals on separate, easier-to-scan rows. Timeframe choices now use full labels in a roomier two-column layout.",
+    ],
+    admin: [
+      "OI values, calculation windows, and timeframe options are unchanged; this update only adjusts presentation.",
+    ],
+  },
+  {
+    version: "25.11",
+    date: "2026-12-02",
+    user: [
+      "The phone tab dock is more translucent, curves only at the hidden-page end, and reaches the screen edge. The StrikLenz mark is back beside OI Change.",
+    ],
+    admin: [
+      "Dashboard tabs and controls retain their existing selection, restore, and scroll behavior.",
+    ],
+  },
+  {
+    version: "25.10",
+    date: "2026-12-02",
+    user: [
+      "The phone hidden-page and Events controls now share a rounded translucent dock, with the next dashboard tab peeking through underneath.",
+    ],
+    admin: [
+      "The tab strip remains horizontally scrollable and its pages remain selectable; no dashboard data behavior changed.",
+    ],
+  },
+  {
+    version: "25.09",
+    date: "2026-12-02",
+    user: [
+      "The phone Events control now uses a down/up arrow and the sticky dashboard bar is subtly translucent.",
+      "GIFT NIFTY now shows a green live dot during its session and a muted dot outside it.",
+      "GIFT's quote typography now matches NIFTY and SENSEX. The phone OI Change header is clearer, Call/Put changes stack, and Show OI has a compact control.",
+      "Position P&L popovers stay within the chart near edge strikes.",
+    ],
+    admin: [
+      "GIFT status uses the existing server-reported session flag. Position P&L values and OI calculations are unchanged.",
+    ],
+  },
+  {
+    version: "25.08",
+    date: "2026-12-02",
+    user: [
+      "OI-change summaries now show muted Call/Put labels, colored values, and visible percentage changes like the reference image.",
+      "Removed the Events arrow and made the phone page-restore and Events controls slightly translucent.",
+    ],
+    admin: [
+      "OI calculations and data sources are unchanged; the phone tabs and Events controls retain their existing behavior.",
+    ],
+  },
+  {
+    version: "25.07",
+    date: "2026-12-02",
+    user: [
+      "The phone OI title, GEX guide, and Show OI switch now fit on one compact row; every enabled index shows its daily point move while scrolling.",
+      "Updated the restore-pages and Events controls with smaller, clearer panel and expand icons.",
+    ],
+    admin: [
+      "The phone rail continues to use existing quote data; no OI calculations, polling, or desktop behavior changed.",
+    ],
+  },
+  {
+    version: "25.06",
+    date: "2026-12-02",
+    user: [
+      "OI change values now use the familiar Call/Put colors with black labels; phone timeframes use shorter labels. GIFT NIFTY shares NIFTY's phone quote card and disappears from the slim scrolled rail.",
+      "Phone index cards keep enabled-index prices visible while scrolling, and the restore-pages and Events controls have clearer styling.",
+    ],
+    admin: [
+      "The phone uses the existing GIFT NIFTY extras feed and continues to remove its paired quote whenever NIFTY is disabled; OI calculations and quote sources are unchanged.",
+    ],
+  },
+  {
+    version: "25.05",
+    date: "2026-12-02",
+    user: [
+      "Call and Put OI changes now appear both beside the chart controls and in the lower summary; the phone chart header is simpler.",
+    ],
+    admin: [
+      "Market Intel insight tiles use compact label/value rows above the OI refresh status; the OI chart waits for a measured size before first render. OI values and calculations are unchanged.",
+    ],
+  },
+  {
+    version: "25.04",
+    date: "2026-12-02",
+    user: [
+      "Call and Put OI Change totals now sit beside Replay and Pulled status, and timeframe choices fit one desktop row.",
+    ],
+    admin: [
+      "Admin Market Intel tiles use less space on phones; OI measurements and calculations are unchanged.",
+    ],
+  },
+  {
+    version: "25.03",
+    date: "2026-12-02",
+    user: [
+      "Tapping or clicking an OI-chart position marker keeps its P&L visible until you close it or tap elsewhere.",
+    ],
+    admin: [
+      "Marker hover and keyboard-focus behavior remain supported; OI and broker-position calculations are unchanged.",
+    ],
+  },
+  {
+    version: "25.02",
+    date: "2026-12-02",
+    user: [
+      "Hovering, tapping/clicking, or keyboard-focusing an open-position marker on the OI chart shows its broker-reported unrealised P&L.",
+    ],
+    admin: [
+      "The marker tooltip refreshes from the current Positions book; OI and broker-position calculations are unchanged.",
+    ],
+  },
+  {
     version: "25.01",
     date: "2026-12-02",
     user: [

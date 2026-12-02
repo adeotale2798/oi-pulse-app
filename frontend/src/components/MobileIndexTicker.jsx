@@ -47,6 +47,7 @@ function QuoteChip({ it, copy, testId }) {
 export default function MobileIndexTicker({
   activeIndex,
   onSelectIndex,
+  onGiftNiftyQuote,
   spotPrices = {},
   tickers: tickersProp = null,
   indices = DESK_IDS,
@@ -85,6 +86,13 @@ export default function MobileIndexTicker({
       unsubscribeExtras(onData);
     };
   }, []);
+
+  useEffect(() => {
+    const quote = extras?.gift_nifty;
+    onGiftNiftyQuote?.(quote
+      ? { ...quote, open_now: extras?.windows?.gift?.open_now === true }
+      : null);
+  }, [extras?.gift_nifty, extras?.windows?.gift?.open_now, onGiftNiftyQuote]);
 
   const items = useMemo(() => {
     const tickers = tickersProp != null ? (Array.isArray(tickersProp) ? tickersProp : []) : tickersLocal;

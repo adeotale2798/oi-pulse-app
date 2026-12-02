@@ -1,5 +1,109 @@
 # Changelog
 
+## V25.16 — 2026-12-02
+
+Slightly enlarge the OI Change page-title mark on phones to match other
+dashboard page titles.
+
+## V25.15 — 2026-12-02
+
+Keep the selected phone timeframe visible below the sticky session-bias strip.
+The phone grid no longer acts as a horizontal scroll container; desktop
+timeframe scrolling remains unchanged.
+
+## V25.14 — 2026-12-02
+
+Shorten minute lookback labels to “Last 1m” and similar for a cleaner timeframe
+grid. Keep the one-hour and three-hour labels unchanged; the two-hour option
+remains hidden on phones and available on wider screens.
+
+## V25.13 — 2026-12-02
+
+Fit phone timeframe controls into three columns and hide the two-hour choice on
+phones; wider screens retain every option. The selected OI window and
+calculation are unchanged.
+
+## V25.12 — 2026-12-02
+
+Stack Call OI and Put OI summaries into clear phone rows with larger side-colored
+values and compact percentages. Present full timeframe labels in a spaced
+two-column phone layout with clearer selected and focus states. OI calculations,
+timeframe choices, and desktop layout remain unchanged.
+
+## V25.11 — 2026-12-02
+
+Make the phone dashboard action dock more translucent, rounded only at the
+hidden-page side, and flush to the screen's right edge. Restore the StrikLenz
+mark beside the OI Change heading on phones. Tab actions and OI behavior are
+unchanged.
+
+## V25.10 — 2026-12-02
+
+Place the phone hidden-page and Events controls in one rounded translucent dock
+over the scrolling dashboard tabs, allowing the next tab to peek through while
+remaining fully reachable by scrolling. Page selection and restore behavior are
+unchanged.
+
+## V25.09 — 2026-12-02
+
+Replace the phone Events calendar icon with a down/up chevron, make the full
+sticky chrome subtly translucent, and show GIFT NIFTY's server-reported session
+state with the desktop-matching live/closed dot. Align GIFT typography with the
+NIFTY and SENSEX quote cards, stack phone Call/Put OI changes, and polish the
+OI Change heading and Show OI switch. Clamp position P&L popovers inside the
+chart near edge strikes. No OI or broker-book calculations changed.
+
+## V25.08 — 2026-12-02
+
+Match the OI-change summary to the reference styling with muted Call/Put labels,
+side-colored values, and visible percentages of starting OI. Remove the Events
+chevron and soften the page-restore and Events button backgrounds so the
+scrollable dashboard tabs remain subtly visible behind them. OI calculations
+and data sources are unchanged.
+
+## V25.07 — 2026-12-02
+
+Keep the OI chart title, GEX guide, and Show OI control on one compact phone
+row, with a smaller phone-only switch. Show every enabled index's daily points
+move in the scrolled rail, and refresh the hidden-page and Events controls with
+clearer panel and expand icons. Desktop controls and OI calculations are
+unchanged.
+
+## V25.06 — 2026-12-02
+
+Use Call/Put-aware colors with dark labels for OI changes, shorten phone
+timeframe labels, pair the existing GIFT NIFTY quote with NIFTY, and retain
+enabled-index prices in the scrolled phone rail. OI calculations and quote
+sources are unchanged.
+
+## V25.05 — 2026-12-02
+
+Show selected-window Call/Put OI changes in both the chart header and the lower
+summary, using darker, larger values. Simplify the phone header, retain the
+How-to-read guide on desktop with clearer timeframe/Show OI instructions, and
+place compact Admin Market Intel tiles immediately above the OI refresh footer.
+Wait for a measured chart size before first render to avoid Recharts' invalid
+initial dimensions warning. OI measurements and calculations are unchanged.
+
+## V25.04 — 2026-12-02
+
+Move selected-window Call/Put OI Change totals into the chart header between
+Replay and Pulled status. Compact Admin Market Intel tiles and keep timeframe
+controls on one desktop row while allowing phone layouts to wrap; OI values and
+calculations are unchanged.
+
+## V25.03 — 2026-12-02
+
+Keep the OI-chart position P&L visible after a marker tap/click until the user
+closes it or taps elsewhere. Hover and keyboard-focus behavior remain available;
+OI and broker-position calculations are unchanged.
+
+## V25.02 — 2026-12-02
+
+Show broker-reported unrealised P&L on OI-chart position-marker hover, tap/click,
+and keyboard focus. The tooltip refreshes from the current Positions book; OI
+and broker-position calculations are unchanged.
+
 ## V25.01 — 2026-12-02
 
 Decouple publisher OI quote polling from Order Execution's shared Kite request

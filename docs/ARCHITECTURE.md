@@ -19,6 +19,16 @@ flowchart LR
 ## Frontend
 
 - Entry: `frontend/src/pages/Dashboard.jsx` (active index, OI cache, tabs).
+- OI Change shows selected-window Call/Put totals in both the chart header and
+  lower summary, with black labels and side-aware value colors; phones show
+  Call/Put summary rows and compact minute labels in a three-column pill grid
+  without the two-hour option; hour labels are unchanged. Phones also omit Replay /
+  How-to-read controls, and focused timeframe pills clear the sticky bias strip.
+  The phone sticky
+  quote row pairs GIFT NIFTY with NIFTY until scrolling, then shows prices for
+  every enabled index without the GIFT tile. Admin Market Intel tiles use
+  compact label/value rows immediately above the OI refresh footer. These are
+  presentation changes only.
 - The live Dashboard may show a compact, role-aware getting-started panel on its
   main page. Its dismiss preference is browser-local and role-scoped; the
   anonymous fictional walkthrough never renders it. Admin setup actions remain
@@ -34,6 +44,9 @@ flowchart LR
 - The product version remains visible to all users. Opening the About/version
   details requires a server-confirmed Admin session; Free, Premium, and Pro
   members and guests do not see release notes.
+- OI-chart position marks read the current caller-owned Positions book; hover
+  and keyboard focus show broker-reported unrealised P&L, while tap/click pins
+  it until dismissal or an outside tap. P&L is not derived from OI.
 - Public showcase: `frontend/src/pages/SiteWalkthrough.jsx` gates an anonymous
   `/sitewalkthrough` route, then mounts the real `Dashboard.jsx` in demo mode.
   Route isolation recognizes case and percent-encoded variants as well, matching

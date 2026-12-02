@@ -9,12 +9,13 @@ export default function PageBrandTitle({
   title,
   className = "",
   titleClassName = "text-sm font-semibold text-slate-900",
+  logoClassName = "w-5 h-5 overflow-hidden rounded-md shrink-0",
   testId = "page-brand-title",
   children,
 }) {
   return (
     <div className={`flex items-center gap-2 min-w-0 ${className}`} data-testid={testId}>
-      <OiPulseLogo className="w-5 h-5 overflow-hidden rounded-md shrink-0" pulse={false} />
+      <OiPulseLogo className={logoClassName} pulse={false} />
       <div className="min-w-0 leading-tight">
         {kicker ? (
           <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400 truncate">
