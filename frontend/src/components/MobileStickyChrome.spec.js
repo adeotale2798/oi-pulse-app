@@ -124,7 +124,10 @@ describe("MobileStickyChrome hidden-page control", () => {
     expect(container.querySelector('[data-testid="gift-nifty-session-indicator"]').className).toContain("bg-emerald-500");
     expect(container.querySelector('[data-testid="gift-nifty-inline-price"]').className).toContain("text-[11px]");
     expect(container.querySelector('[data-testid="gift-nifty-inline-change"]').className).toContain("text-[9px]");
-    expect(container.querySelector('[data-testid="gift-nifty-inline-price"]').previousElementSibling.textContent).toContain("GIFT");
+    const giftLabel = container.querySelector('[data-testid="gift-nifty-inline-label"]');
+    expect(giftLabel.textContent).toBe("GIFT NIFTY");
+    expect(giftLabel.className).toContain("min-w-0");
+    expect(giftLabel.className).toContain("truncate");
 
     await act(async () => {
       root.render(<MobileStickyChrome {...props} giftNiftyQuote={{ ...props.giftNiftyQuote, open_now: false }} />);
@@ -142,6 +145,30 @@ describe("MobileStickyChrome hidden-page control", () => {
     expect(container.querySelector('[data-testid="mobile-index-change-NIFTY"]').title).toContain("-0.86%");
     expect(container.querySelector('[data-testid="mobile-index-change-SENSEX"]').textContent.trim()).toBe("-852");
     expect(container.querySelector('[data-testid="mobile-index-change-NIFTY"]').className).toContain("text-rose-700");
+  });
+
+  it("gives the NIFTY and GIFT NIFTY pair enough width alongside three enabled indices", async () => {
+    await act(async () => {
+      root.render(
+        <MobileStickyChrome
+          {...baseProps}
+          indices={["NIFTY", "SENSEX", "BANKNIFTY"]}
+          indexQuotes={{
+            NIFTY: { price: 25670 },
+            SENSEX: { price: 83630.69 },
+            BANKNIFTY: { price: 63785.6 },
+          }}
+          giftNiftyQuote={{ last: 25881.5, change: 144.2, change_pct: 0.56, open_now: true }}
+        />,
+      );
+    });
+
+    const switcher = container.querySelector('[data-testid="mobile-index-switcher"]');
+    expect(switcher.className).toContain("grid-cols-4");
+    expect(container.querySelector('[data-testid="mobile-index-NIFTY"]').className).toContain("col-span-2");
+    expect(container.querySelector('[data-testid="mobile-index-SENSEX"]').className).not.toContain("col-span-2");
+    expect(container.querySelector('[data-testid="mobile-index-BANKNIFTY"]').className).not.toContain("col-span-2");
+    expect(container.querySelector('[data-testid="gift-nifty-inline-label"]').textContent).toBe("GIFT NIFTY");
   });
 
   it("removes the paired GIFT quote when NIFTY is not enabled and uses a clear Events action", async () => {

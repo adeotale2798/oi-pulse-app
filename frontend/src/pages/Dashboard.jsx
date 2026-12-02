@@ -3339,6 +3339,7 @@ export default function Dashboard({ demoMode = false }) {
                           summary={changeSummary}
                           historyReady={historyReady}
                           historyError={historyReadError}
+                          loading={oiLoading}
                           availableHistoryMin={availableHistoryMin}
                           formatDelta={formatDelta}
                           className="min-w-0"
@@ -3432,6 +3433,7 @@ export default function Dashboard({ demoMode = false }) {
                       summary={changeSummary}
                       historyReady={historyReady}
                       historyError={historyReadError}
+                      loading={oiLoading}
                       availableHistoryMin={availableHistoryMin}
                       timeframeLabel={timeframeLabel}
                       timeframe={timeframe}
@@ -3541,6 +3543,8 @@ export default function Dashboard({ demoMode = false }) {
                       chartKey={`${activeIndex}-abs`}
                       keepPositionMarkGlowAfterClose={keepPositionMarkGlowAfterClose}
                       positionMarkGlowPct={positionMarkGlowPct}
+                      atmDistanceGuidesEnabled={atmDistanceGuidesEnabled}
+                      atmDistanceGuideIntervalPct={atmDistanceGuideIntervalPct}
                       loading={oiLoading}
                       updating={oiLoading && !!current?.strikes?.length}
                     />
@@ -3637,7 +3641,7 @@ export default function Dashboard({ demoMode = false }) {
                   {(tabOn("positions")) && (
                     <TabsContent value="positions" forceMount className={activeTab === "positions" ? "mt-0" : "hidden"}>
                     <div className="mb-2 flex items-center justify-between gap-3">
-                      <div className="text-sm font-semibold">My Positions</div>
+                      <PageBrandTitle title="My Positions" testId="positions-page-title" />
                       <label
                         className="inline-flex h-8 shrink-0 cursor-pointer select-none items-center gap-2 rounded-sm border border-slate-200 bg-white px-2.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-50"
                         title="Mask Qty, Avg, P&L and ₹ amounts on Positions and Today P&L in the header"
@@ -3663,6 +3667,7 @@ export default function Dashboard({ demoMode = false }) {
                       isGuest={!!authState.is_guest}
                       isMember={!!authState.is_member}
                       memberBrokerStatus={authState.user_kite}
+                      showTitleLogo={false}
                       privacyMode={positionsPrivacyMode}
                       hasKiteCredentials={status
                         ? !!(status.has_kite_credentials ?? status.publisher_feed_configured)

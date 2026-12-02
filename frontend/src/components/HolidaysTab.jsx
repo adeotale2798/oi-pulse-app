@@ -27,6 +27,12 @@ const CRITICALITY_TONES = {
     className: "border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100",
   },
 };
+const DIRECTORY_SCROLL_CLASS = "oi-events-directory-scroll min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pr-1 [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100";
+const DIRECTORY_SCROLL_STYLE = {
+  WebkitOverflowScrolling: "touch",
+  touchAction: "pan-y",
+  scrollbarWidth: "thin",
+};
 
 function criticalityFor(impact) {
   const score = impactScore(impact);
@@ -130,6 +136,9 @@ export default function HolidaysTab() {
   );
   const upcomingDirectoryEntries = visibleDirectoryEntries.filter((entry) => entry.date >= today);
   const pastDirectoryEntries = visibleDirectoryEntries.filter((entry) => entry.date < today);
+  const upcomingScrollHeightClass = pastEntriesOpen
+    ? "max-h-[22dvh] md:max-h-[30dvh]"
+    : "max-h-[45dvh]";
   const renderDirectoryEntries = (entries) => entries.map((entry) => {
     const isPast = entry.date < today;
     const isNseHoliday = entry.kind === "holiday" && entry.session !== "muhurat";
@@ -428,13 +437,13 @@ export default function HolidaysTab() {
             )}
           </section>
 
-            <section className="grid min-h-0 min-w-0 h-full max-h-full overflow-hidden grid-rows-[auto_auto_minmax(0,1fr)_auto] rounded-xl border border-slate-200 bg-white p-3 sm:p-4" data-testid="events-directory" aria-labelledby="events-directory-title">
+            <section className="grid min-h-0 min-w-0 h-full max-h-full overflow-hidden grid-rows-[auto_auto_minmax(0,1fr)_auto_auto] rounded-xl border border-slate-200 bg-white p-3 sm:p-4" data-testid="events-directory" aria-labelledby="events-directory-title">
         <div className="mb-3 shrink-0">
           <h2 id="events-directory-title" className="text-sm font-semibold text-slate-900" data-testid="events-directory-summary">
               Economic events &amp; NSE holidays
           </h2>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-              Upcoming first · {allEntries.length} records
+          <p className="mt-0.5 text-[11px] text-slate-500" data-testid="events-directory-counts">
+              {upcomingDirectoryEntries.length} upcoming · {pastDirectoryEntries.length} past
           </p>
         </div>
         <div className="mb-3 grid shrink-0 gap-2 sm:flex sm:items-center sm:justify-between">
@@ -455,29 +464,21 @@ export default function HolidaysTab() {
           <span className="text-[10px] text-slate-500">Past records are below</span>
         </div>
         <div
-          className="oi-events-directory-scroll min-h-0 h-full overflow-y-scroll overflow-x-hidden overscroll-contain pr-1 [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100"
+          className={`${DIRECTORY_SCROLL_CLASS} ${upcomingScrollHeightClass}`}
           data-testid="events-directory-scroll"
-          style={{ WebkitOverflowScrolling: "touch", touchAction: "pan-y", scrollbarWidth: "thin" }}
+          data-region="upcoming"
+          style={DIRECTORY_SCROLL_STYLE}
         >
-        <div data-testid="events-directory-list">
-          <ol className="divide-y divide-slate-100 rounded-lg border border-slate-100" aria-label="Upcoming events and holidays">
-            {upcomingDirectoryEntries.length
-              ? renderDirectoryEntries(upcomingDirectoryEntries)
-              : <li className="px-3 py-3 text-xs text-slate-500">No upcoming records match this filter.</li>}
-          </ol>
-          {pastEntriesOpen && pastDirectoryEntries.length > 0 && (
-            <ol
-              className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-100"
-              aria-label="Past events and holidays"
-              data-testid="events-directory-past-list"
-            >
-              {renderDirectoryEntries(pastDirectoryEntries)}
+          <div data-testid="events-directory-list">
+            <ol className="divide-y divide-slate-100 rounded-lg border border-slate-100" aria-label="Upcoming events and holidays">
+              {upcomingDirectoryEntries.length
+                ? renderDirectoryEntries(upcomingDirectoryEntries)
+                : <li className="px-3 py-3 text-xs text-slate-500">No upcoming records match this filter.</li>}
             </ol>
-          )}
-        </div>
+          </div>
         </div>
         {pastDirectoryEntries.length > 0 && (
-          <div className="mt-2 max-h-12 shrink-0 overflow-hidden border-t border-slate-200 pt-2" data-testid="events-directory-past">
+          <div className="mt-2 shrink-0 border-t border-slate-200 pt-2" data-testid="events-directory-past">
             <button
               type="button"
               className="flex w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left text-xs font-semibold text-slate-700 transition hover:text-sky-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"
@@ -488,6 +489,21 @@ export default function HolidaysTab() {
               <ChevronRight className={`h-4 w-4 transition-transform ${pastEntriesOpen ? "rotate-90" : ""}`} aria-hidden="true" />
               Past events and holidays ({pastDirectoryEntries.length})
             </button>
+          </div>
+        )}
+        {pastEntriesOpen && pastDirectoryEntries.length > 0 && (
+          <div
+            className={`${DIRECTORY_SCROLL_CLASS} max-h-[22dvh] md:max-h-[30dvh]`}
+            data-testid="events-directory-past-scroll"
+            style={DIRECTORY_SCROLL_STYLE}
+          >
+            <ol
+              className="divide-y divide-slate-100 rounded-lg border border-slate-100"
+              aria-label="Past events and holidays"
+              data-testid="events-directory-past-list"
+            >
+              {renderDirectoryEntries(pastDirectoryEntries)}
+            </ol>
           </div>
         )}
       </section>

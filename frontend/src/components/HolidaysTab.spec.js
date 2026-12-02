@@ -189,12 +189,17 @@ describe("Events monthly calendar", () => {
     const selectedDate = rightColumn.querySelector('[data-testid="calendar-day-details"]');
     const directory = container.querySelector('[data-testid="events-directory"]');
     expect(directory.tagName).toBe("SECTION");
+    expect(directory.querySelector('[data-testid="events-directory-counts"]').textContent)
+      .toMatch(/^\d+ upcoming · \d+ past$/);
     expect(selectedDate.compareDocumentPosition(directory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(directory.querySelector('[data-testid="events-directory-list"]')).not.toBeNull();
     const scrollRegion = directory.querySelector('[data-testid="events-directory-scroll"]');
-    expect(scrollRegion.className)
-      .toContain("min-h-0 h-full overflow-y-scroll");
+    expect(scrollRegion.className).toContain("min-h-0");
+    expect(scrollRegion.className).toContain("overflow-y-auto");
+    expect(scrollRegion.className).toContain("max-h-[45dvh]");
+    expect(scrollRegion.className).not.toContain("h-full");
     expect(scrollRegion.className).toContain("[scrollbar-gutter:stable]");
+    expect(scrollRegion.getAttribute("data-region")).toBe("upcoming");
 
     const calendarPanel = container.querySelector('[data-testid="events-calendar-panel"]');
     expect(calendarPanel.className).toContain("h-full");
@@ -210,6 +215,7 @@ describe("Events monthly calendar", () => {
     expect(pastDisclosure.getAttribute("aria-expanded")).toBe("false");
     expect(scrollRegion.contains(pastDisclosure)).toBe(false);
     expect(scrollRegion.querySelector('[data-testid="events-directory-past-list"]')).toBeNull();
+    expect(directory.querySelector('[data-testid="events-directory-past-scroll"]')).toBeNull();
     expect(pastDisclosure.textContent)
       .toContain("Past events and holidays");
     expect(directory.querySelector('[data-testid="events-directory-list"]').className)
@@ -220,8 +226,15 @@ describe("Events monthly calendar", () => {
       pastDisclosure.click();
     });
     expect(pastDisclosure.getAttribute("aria-expanded")).toBe("true");
-    expect(scrollRegion.contains(scrollRegion.querySelector('[data-testid="events-directory-past-list"]')))
-      .toBe(true);
+    const pastScrollRegion = directory.querySelector('[data-testid="events-directory-past-scroll"]');
+    const pastList = pastScrollRegion.querySelector('[data-testid="events-directory-past-list"]');
+    expect(scrollRegion.className).toContain("max-h-[22dvh] md:max-h-[30dvh]");
+    expect(pastScrollRegion.className).toContain("overflow-y-auto");
+    expect(pastScrollRegion.className).toContain("max-h-[22dvh]");
+    expect(pastScrollRegion.contains(pastList)).toBe(true);
+    expect(scrollRegion.contains(pastList)).toBe(false);
+    expect(pastList.querySelectorAll('[data-testid="events-directory-item"]').length)
+      .toBeGreaterThan(0);
 
     const directoryDates = Array.from(
       directory.querySelectorAll('[data-testid="events-directory-item"]'),
@@ -273,7 +286,17 @@ describe("Events monthly calendar", () => {
       .toBe("Economic events & NSE holidays");
     expect(container.querySelector('[data-testid="events-directory-filter"]').getAttribute("aria-label"))
       .toBe("Filter events and holidays");
-    expect(container.querySelector('[data-testid="events-directory-scroll"]').className)
-      .toContain("overflow-y-scroll");
+    const upcomingScroll = container.querySelector('[data-testid="events-directory-scroll"]');
+    expect(upcomingScroll.className).toContain("overflow-y-auto");
+    expect(upcomingScroll.className).toContain("max-h-[45dvh]");
+    expect(upcomingScroll.style.touchAction).toBe("pan-y");
+    await act(async () => {
+      container.querySelector('[data-testid="events-directory-past-toggle"]').click();
+    });
+    const pastScroll = container.querySelector('[data-testid="events-directory-past-scroll"]');
+    expect(upcomingScroll.className).toContain("max-h-[22dvh] md:max-h-[30dvh]");
+    expect(pastScroll.className).toContain("overflow-y-auto");
+    expect(pastScroll.className).toContain("max-h-[22dvh]");
+    expect(pastScroll.style.touchAction).toBe("pan-y");
   });
 });

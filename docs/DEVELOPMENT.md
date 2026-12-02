@@ -19,20 +19,34 @@ edge, letting the next page peek through; tabs still scroll fully into view.
 The Events chevron points down when tiles are hidden and up when they are open.
 Keep both actions available.
 
-On phones, the sticky quote row pairs the existing GIFT NIFTY quote with NIFTY
-when the full index cards are shown, with a session-status dot matching the
-desktop GIFT indicator. On scroll, it hides GIFT NIFTY and keeps current prices
-visible for all enabled indices. The paired GIFT quote uses the same stacked
-label, price, and daily-change typography as the NIFTY and SENSEX cards.
+On phones, the sticky quote row pairs the existing full-label GIFT NIFTY quote
+with NIFTY when the full index cards are shown, with a session-status dot matching the
+desktop GIFT indicator. When all three core indices are enabled, the grid
+allocates four columns and spans NIFTY across two so its paired quotes remain
+readable alongside SENSEX and BANKNIFTY. On scroll, it hides GIFT NIFTY and
+keeps current prices visible for all enabled indices. The paired GIFT quote uses
+the same stacked label, price, and daily-change typography as the NIFTY and
+SENSEX cards; its name truncates with an ellipsis when the paired column is
+narrow, while its full accessible name remains available. The first quote
+request is retried if market status changes before its startup delay completes,
+so closed-market status cannot leave the index cards blank. OI Change shows an
+explicit loading state until its initial data request completes.
 
-On phones, the OI Change toolbar keeps the heading prominent and the Show OI
-switch in a compact outlined control. Call OI and Put OI summaries use separate
-rows, with each label, side-colored value, and compact percentage aligned on one
-line. Its title mark matches the shared 20px page-title mark used elsewhere.
-Timeframe choices use compact minute labels in a three-column grid, with
-hour labels unchanged and the two-hour option hidden on phones; wider screens
-retain every option in the inline pill row. Tapping or focusing a timeframe
-keeps it below the sticky session-bias strip rather than obscuring the choice.
+The OI Change toolbar keeps the heading prominent and the Show OI switch in a
+compact outlined control. Call OI and Put OI changes stay on separate rows at
+all widths, with stronger label contrast and compact percentages to avoid
+crowding. Its title mark matches the shared 20px page-title mark used elsewhere.
+Timeframe choices use compact minute labels in a three-column grid on phones
+and full “Last N Min” labels on desktop; hour labels stay unchanged and the
+two-hour option remains hidden on phones. On narrower desktop panels, pills
+wrap with consistent spacing instead of compressing their labels; hover styling
+does not lift pills into the chart above.
+The Open Interest chart uses the same Admin-configured ATM distance-guide
+toggle and interval as OI Change.
+
+The public sidebar note loads immediately and independently of the auth-state
+lookup. A missing note is shown as empty, while a failed read is shown as an
+error with a retry action rather than being presented as an empty saved note.
 
 The phone OI chart keeps position P&L tooltips inside the chart bounds so edge
 strikes remain readable without changing broker-book P&L values.
@@ -44,8 +58,11 @@ directory on wide screens; narrow screens stack the two panels. Dates combine
 the current NSE holiday list (including Admin-uploaded years) with the curated
 economic calendar; selecting a marked day shows all entries for that date.
 The directory shows upcoming items first and keeps past items behind a
-separately expandable, keyboard-accessible section. It has no nested scroll
-region; on phones, the compact calendar and directory use the normal page flow.
+separately expandable, keyboard-accessible section. Upcoming items and expanded
+past items have independent height-limited, touch-scrollable regions on both
+wide and narrow screens. Opening past records gives both lists balanced space
+instead of letting the upcoming list dominate; the filter and past toggle stay
+visible, and the header reports separate upcoming/past counts.
 Today is blue, NSE holidays are yellow, weekends are red, and special sessions
 are blue. Economic events use criticality colors: critical red, high orange,
 medium amber, and low slate.

@@ -9,7 +9,7 @@ import { shouldRunPollImmediately } from "@/lib/pollingLifecycle";
 // - options: { status: optionalServerStatus, immediate: true, allowDuringQuiescent: false }
 export default function useQuiescentAwarePolling(callback, ms, deps = [], options = {}) {
   const { status = undefined, immediate = true, allowDuringQuiescent = false, dedupeKey = null, delayMs = 0 } = options;
-  const mountedRef = useRef(false);
+  const hasRunRef = useRef(false);
   const wasQuiescentRef = useRef(null);
 
   const runRef = useRef(false);
@@ -48,6 +48,8 @@ export default function useQuiescentAwarePolling(callback, ms, deps = [], option
 
     const run = async () => {
       if (runRef.current) return; // prevent re-entrancy
+      // Record execution, not scheduling, so a canceled initial delay can be retried after status changes.
+      hasRunRef.current = true;
       runRef.current = true;
       try {
         if (process.env.NODE_ENV !== 'production') {
@@ -79,7 +81,7 @@ export default function useQuiescentAwarePolling(callback, ms, deps = [], option
     try {
       const closed = isMarketQuiescent(status);
       const runImmediately = shouldRunPollImmediately({
-        hasRun: mountedRef.current,
+        hasRun: hasRunRef.current,
         wasQuiescent: wasQuiescentRef.current,
         isQuiescent: closed,
       });
@@ -94,7 +96,6 @@ export default function useQuiescentAwarePolling(callback, ms, deps = [], option
           const kick = () => { if (!cancelled) run(); };
           if (delayMs > 0) delayId = setTimeout(kick, delayMs);
           else kick();
-          mountedRef.current = true;
         } else {
           if (process.env.NODE_ENV !== 'production') {
             try { console.debug(`[useQuiescentAwarePolling#${instanceId}] skipping immediate run (not primary)`); } catch (_) {}
@@ -111,8 +112,8 @@ export default function useQuiescentAwarePolling(callback, ms, deps = [], option
       }
     } catch (e) {
       // On error evaluating quiescent state, fall back to normal polling
-      if (!mountedRef.current && immediate) {
-        if (!dedupeKey || isPrimaryOwner) { run(); mountedRef.current = true; }
+      if (!hasRunRef.current && immediate) {
+        if (!dedupeKey || isPrimaryOwner) run();
       }
       if (!dedupeKey || !map || isPrimaryOwner) {
         id = setInterval(() => { if (!cancelled) run(); }, ms);
