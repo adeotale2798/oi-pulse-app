@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from starlette.datastructures import QueryParams
 from starlette.websockets import WebSocketDisconnect
 
 import market_hours
@@ -154,6 +155,16 @@ def test_straddle_websocket_does_not_refresh_timestamp_for_stale_snapshot(
     monkeypatch.setattr(server, "tracker", _tracker(snapshot))
     monkeypatch.setattr(market_hours, "is_market_open", lambda _now: True)
 
+    async def admin_session(_request):
+        return {"_id": "test-admin"}
+
+    monkeypatch.setattr(server, "_admin_from_request", admin_session)
+    monkeypatch.setattr(
+        server,
+        "_live_settings",
+        lambda: {"admin_visible_pages": ["straddle"]},
+    )
+
     async def no_persist(*_args, **_kwargs):
         return None
 
@@ -164,13 +175,26 @@ def test_straddle_websocket_does_not_refresh_timestamp_for_stale_snapshot(
     monkeypatch.setattr(server.asyncio, "sleep", disconnect_after_first_message)
 
     class FakeWebSocket:
-        scope = {"query_string": b""}
+        scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0"},
+            "scheme": "ws",
+            "path": "/api/ws/straddle/NIFTY",
+            "raw_path": b"/api/ws/straddle/NIFTY",
+            "query_string": b"",
+            "headers": [(b"host", b"testserver")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+            "subprotocols": [],
+        }
+        query_params = QueryParams("")
+        headers = {}
 
         def __init__(self):
             self.messages = []
             self.closed = False
 
-        async def accept(self):
+        async def accept(self, **_kwargs):
             return None
 
         async def send_json(self, payload):

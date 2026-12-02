@@ -5,6 +5,14 @@ For local passwordless admin testing, follow
 backend-only, opt-in, development-only, loopback-only enforcement; never enable
 the bypass on staging or production.
 
+**Frozen scope: CAS is discontinued.** Never inspect, change, test, audit,
+document, or otherwise work on CAS, including its 15:20 Auto Trade, CAS expiry
+automation, UI, API, tests, and runbooks. Leave its retained files untouched.
+Account-level Kill Switch and Auto RM are separate, active Order Execution
+features; maintain and test them only when requested, using
+[`ORDER_EXECUTION.md`](./ORDER_EXECUTION.md). Do not confuse Auto RM with CAS
+Auto Trade.
+
 1. Read [ARCHITECTURE.md](./ARCHITECTURE.md), [ENGINEERING_RULES.md](./ENGINEERING_RULES.md), [../AGENTS.md](../AGENTS.md), and `VERSION` before coding.
 2. Reuse `universe`, holidays, payoff, journal helpers. Do not create a second index list.
 3. Never duplicate services/components/utilities that already exist.
@@ -34,7 +42,7 @@ the bypass on staging or production.
 23. New desk UI: phone in the same PR. Do not grow header/sidebar/sticky chrome — extra indices use `INDEX_CHIP_CAP` (dropdown / slide). Follow [DEVELOPMENT.md](./DEVELOPMENT.md#add-a-ui-component).
 24. Before introducing a number (poll ms, hours, threshold, TTL): check Admin configuration (`DEFAULT_SETTINGS`, SettingsModal, `/settings`, `/config`). If a setting exists, read it end to end (UI + backend loop + labels). Do not cap it tighter than the form allows.
 25. Protected live-data rule: do not change OI, OI Change, Open Interest, strike
-    math, Positions, broker-book/P&L mapping, Straddle, CAS signals, snapshot
+    math, Positions, broker-book/P&L mapping, Straddle, snapshot
     freshness, expiry selection, or poll semantics unless the administrator
     explicitly approves that exact behavior change. UI polish and safe settings
     changes may proceed; otherwise stop and ask.

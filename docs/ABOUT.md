@@ -270,7 +270,7 @@ turns it back on.
 | GET | `/tickers/extras` | India VIX, GIFT NIFTY, and session windows without provider identifiers |
 | GET | `/market/status` | Open/close helpers |
 | GET | `/market/fii-dii` | Cached NSE FII/DII cash (after 19:31 IST warm) |
-| GET | `/cas/status` | Classic CAS + Auto Trade snapshot (guests: reduced; Admin broker-readiness diagnostics are omitted) |
+| GET | `/cas/status` | Classic CAS status for Admins and guests when the Public page is enabled. Guest responses omit Auto Trade state/configuration and broker fill/order details; readiness diagnostics are Admin-only. |
 | POST | `/cas/settings` | Admin: classic CAS + Auto Trade times/thresholds/mode |
 | POST | `/cas/auto-trade/inject` | Admin Paper: fake first indicative (rehearsal before 15:20). Runbook: [CAS_AUTO_TRADE_15_20.md](./CAS_AUTO_TRADE_15_20.md) |
 | GET | `/vrp/{index}` | Volatility risk premium (EOD-ish; desk user with Open Interest access) |
@@ -315,7 +315,7 @@ turns it back on.
 `/telegram/huge-shift` is Admin-only; shift labels are validated and escaped before Telegram HTML rendering.
 
 ### WebSockets
-Spot and straddle WS endpoints (see `frontend/src/lib/spotWs.js`, `straddleWs.js`) — default `ws://localhost:8000`.
+Spot and straddle WS endpoints (see `frontend/src/lib/spotWs.js`, `straddleWs.js`) — default `ws://localhost:8000`. Straddle requires a valid desk session and the role's Straddle-page visibility setting; browser auth is sent in a dedicated WebSocket subprotocol, not in the URL.
 
 ---
 

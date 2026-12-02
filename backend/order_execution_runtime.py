@@ -237,7 +237,6 @@ class OrderExecutionRuntime:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._monitors: dict[str, _AccountMonitor] = {}
         self._kite_request_lanes: dict[str, _KiteRequestLane] = {}
-        self._publisher_api_key_hashes: set[str] = set()
         self._connection_slots: dict[str, tuple[str, int]] = {}
         self._sync_locks: dict[str, asyncio.Lock] = {}
         self._account_instrument_rows: dict[
@@ -600,8 +599,6 @@ class OrderExecutionRuntime:
         self, monitor: _AccountMonitor
     ) -> None:
         key_hash = self._kite_api_key_hash(monitor)
-        if key_hash in self._publisher_api_key_hashes:
-            return
         if any(
             self._kite_api_key_hash(active) == key_hash
             for active in self._monitors.values()
@@ -687,33 +684,6 @@ class OrderExecutionRuntime:
         )
         return await self._queue_kite_request(
             audit_context, method, (), {}, report_rate_limit_status=False
-        )
-
-    async def read_publisher_quote(
-        self,
-        api_key: str,
-        kite: Any,
-        *args: Any,
-        **kwargs: Any,
-    ) -> Any:
-        """Queue publisher market-data quotes on the same API-key lane as execution."""
-        if self._stopping:
-            raise RuntimeError("Shared Kite request runtime is stopping")
-        api_key = str(api_key or getattr(kite, "api_key", "") or "").strip()
-        if not api_key:
-            raise ValueError("Publisher Kite API key is required for quote pacing")
-        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
-        self._publisher_api_key_hashes.add(key_hash)
-        quote_context = _AuditKiteRequestContext(
-            owner_id=f"publisher:{key_hash[:12]}",
-            context={"api_key": api_key, "kite": kite},
-        )
-        return await self._queue_kite_request(
-            quote_context,
-            "quote",
-            args,
-            kwargs,
-            report_rate_limit_status=False,
         )
 
     async def _queue_kite_request(

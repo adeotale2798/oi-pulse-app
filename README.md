@@ -28,7 +28,6 @@ The publisher's broker session polls the option chain on a cadence you set (15 /
 | **Straddle** | ATM straddle premium path |
 | **Account feedback** | Private issue reports and feature requests with optional screenshots; Admin reviews and replies in Admin Settings |
 | **Market Memory** | Recent, recency-weighted reactions around price levels, derived from existing OI snapshots |
-| **CAS Expiry** | Classic 15:28 SELL-both, plus **15:20 Auto Trade** (one ATM BUY). Runbook: [docs/CAS_AUTO_TRADE_15_20.md](docs/CAS_AUTO_TRADE_15_20.md) |
 | **Trade journal** | Admin daily P&L journal; Pro users get a separate private notes journal |
 
 Guests never share the publisher positions token. If **Positions** is ticked Public, they connect their own broker for *their* book. Charts always stay on the publisher OI feed.
@@ -216,7 +215,7 @@ echo 'REACT_APP_BACKEND_URL=http://localhost:8000' > .env.local
 yarn start
 ```
 
-Full env: [docs/LOCAL_SETUP.md](docs/LOCAL_SETUP.md). CAS 15:20 Auto Trade (admin clocks, Live vs Paper, trade logic): [docs/CAS_AUTO_TRADE_15_20.md](docs/CAS_AUTO_TRADE_15_20.md). Leaving Emergent / Oracle Cloud / GoDaddy DNS: [docs/HOSTING.md](docs/HOSTING.md). Optional Admin LLM over market and position context: [docs/AI.md](docs/AI.md). Domain shortlist: [docs/DOMAINS.md](docs/DOMAINS.md).
+Full env: [docs/LOCAL_SETUP.md](docs/LOCAL_SETUP.md). Account-level Kill Switch and Auto RM: [docs/ORDER_EXECUTION.md](docs/ORDER_EXECUTION.md). Leaving Emergent / Oracle Cloud / GoDaddy DNS: [docs/HOSTING.md](docs/HOSTING.md). Optional Admin LLM over market and position context: [docs/AI.md](docs/AI.md). Domain shortlist: [docs/DOMAINS.md](docs/DOMAINS.md).
 
 ## Running the full test suite
 

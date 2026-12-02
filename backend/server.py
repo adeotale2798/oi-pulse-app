@@ -141,7 +141,6 @@ def _local_dev_member_account_emails():
 client = None
 db = None
 order_execution_runtime = None
-publisher_quote_runtime = None
 order_execution_runtime_error = None
 
 _docs_enabled = os.environ.get("API_DOCS_ENABLED", "false").strip().lower() == "true"
@@ -745,6 +744,12 @@ async def _require_member_route_access(request: Request):
 def _market_data_page_for_path(path: str):
     """Map data APIs to the dashboard page and member entitlement they serve."""
     route = path.removeprefix("/api").strip("/").split("/")
+    if route[0] == "market-intel":
+        return "market-intel", "market_intel"
+    if route[0] in {"global-markets", "adrs"}:
+        return "adrs", "global_markets"
+    if route[0] == "alerts":
+        return "alerts", "alerts"
     if len(route) == 3 and route[0] == "oi" and route[2] == "change":
         return "oi-change", "oi_change"
     if len(route) == 2 and route[0] == "oi":
@@ -756,6 +761,8 @@ def _market_data_page_for_path(path: str):
     if len(route) == 2 and route[0] == "vrp":
         return "open-interest", "open_interest"
     if len(route) >= 2 and route[0] == "straddle":
+        return "straddle", "straddle"
+    if len(route) >= 3 and route[:2] == ["ws", "straddle"]:
         return "straddle", "straddle"
     return None
 
@@ -2805,15 +2812,10 @@ async def _oi_snapshot_find_one(filt: dict, sort_dir: int):
             timeout=3.0,
         )
     except TypeError:
-        try:
-            return await asyncio.wait_for(
-                db.oi_snapshots.find_one(filt, sort=sort, projection={"_id": 0}),
-                timeout=3.0,
-            )
-        except Exception as exc:
-            raise RuntimeError("OI snapshot history read failed") from exc
-    except Exception as exc:
-        raise RuntimeError("OI snapshot history read failed") from exc
+        return await asyncio.wait_for(
+            db.oi_snapshots.find_one(filt, sort=sort, projection={"_id": 0}),
+            timeout=3.0,
+        )
 
 
 async def _find_previous_snapshot(
@@ -3035,6 +3037,7 @@ async def get_oi_change(
             "minutes": lookback,
             "history_ready": ready,
             "available_history_minutes": avail,
+            "history_error": False,
         }
         if extra:
             payload.update(extra)
@@ -3049,7 +3052,7 @@ async def get_oi_change(
     history_ready = False
     history_error = False
     available_min = 0.0
-    for (job_key, _lookback, _extra), item in zip(jobs, gathered):
+    for (job_key, lookback, extra), item in zip(jobs, gathered):
         if isinstance(item, Exception):
             logger.warning(
                 "[get_oi_change] lookback %s failed (%s)",
@@ -3058,6 +3061,17 @@ async def get_oi_change(
             )
             if job_key == "prev":
                 history_error = True
+            else:
+                failed_window = {
+                    "previous": None,
+                    "minutes": lookback,
+                    "history_ready": False,
+                    "available_history_minutes": 0.0,
+                    "history_error": True,
+                }
+                if extra:
+                    failed_window.update(extra)
+                also_windows[job_key] = failed_window
             continue
         key, payload = item
         if key == "prev":
@@ -3073,6 +3087,7 @@ async def get_oi_change(
             "history_ready": history_ready,
             "available_history_minutes": available_min,
             "label": "session",
+            "history_error": history_error,
         }
 
     return {
@@ -3571,37 +3586,97 @@ async def get_straddle_history(
     return {"index": idx, "trade_date": target_date.isoformat(), "count": len(docs), "history": docs}
 
 
+def _straddle_websocket_auth_request(websocket: WebSocket) -> Request:
+    scope = dict(websocket.scope)
+    scope["type"] = "http"
+    headers = list(scope.get("headers") or [])
+    subprotocols = [
+        protocol.strip()
+        for protocol in websocket.headers.get("sec-websocket-protocol", "").split(",")
+        if protocol.strip()
+    ]
+    if "straddle-auth" in subprotocols:
+        admin_token = next(
+            (
+                protocol.removeprefix("admin.")
+                for protocol in subprotocols
+                if protocol.startswith("admin.")
+            ),
+            "",
+        )
+        guest_token = next(
+            (
+                protocol.removeprefix("guest.")
+                for protocol in subprotocols
+                if protocol.startswith("guest.")
+            ),
+            "",
+        )
+    else:
+        admin_token = guest_token = ""
+    token = admin_token or guest_token
+    if token:
+        if not token.isascii() or len(token) > 512:
+            raise HTTPException(401, "Invalid WebSocket credentials")
+        headers = [
+            (name, value)
+            for name, value in headers
+            if name.lower() not in {b"x-admin-token", b"x-guest-token"}
+        ]
+        header_name = b"x-admin-token" if admin_token else b"x-guest-token"
+        headers.append((header_name, token.encode("ascii")))
+    scope["headers"] = headers
+    return Request(scope)
+
+
 @api_router.websocket("/ws/straddle/{index_name}")
 async def ws_straddle(websocket: WebSocket, index_name: str, expiry: Optional[str] = None, position: str = Query("long"), qty: int = Query(1)):
-    """Public WebSocket streaming ATM straddle premium for the intraday chart.
+    """Stream ATM straddle premium only to authenticated users with page access.
 
     Message format: { ts, premium, underlying, atm, ce_ltp, pe_ltp }
-    No credentials in payloads. Optional admin_token is accepted but not required
-    — straddle is a public page (same as FinanceDeft).
+    Browser WebSockets cannot set auth headers; a dedicated subprotocol keeps
+    the session token out of the URL where proxies may log it.
     """
-    await websocket.accept()
     idx = index_name.upper()
     if idx not in INDEX_CONFIG:
         await websocket.close(code=1003)
         return
 
-    # Optional session bump (admin); guests/anonymous still get the public feed.
+    offered_subprotocols = {
+        protocol.strip()
+        for protocol in websocket.headers.get("sec-websocket-protocol", "").split(",")
+    }
+    auth_subprotocol = "straddle-auth" if "straddle-auth" in offered_subprotocols else None
     try:
-        qs = websocket.scope.get("query_string", b"").decode()
-        params = dict((pair.split("=", 1) if "=" in pair else (pair, "")) for pair in qs.split("&") if pair)
-        token = (params.get("admin_token") or params.get("token") or "").strip()
-        if token:
-            sess = await db.admin_sessions.find_one({"_id": token})
-            if sess:
-                try:
-                    await db.admin_sessions.update_one(
-                        {"_id": token},
-                        {"$set": {"last_seen": datetime.now(timezone.utc).isoformat()}},
-                    )
-                except Exception:
-                    pass
+        auth_request = _straddle_websocket_auth_request(websocket)
+        role = await require_desk_user(auth_request)
+    except HTTPException as exc:
+        code = 4401 if exc.status_code == 401 else 4403 if exc.status_code == 403 else 1011
+        await websocket.accept(subprotocol=auth_subprotocol)
+        await websocket.close(
+            code=code,
+            reason="Sign in required" if code == 4401 else "Straddle page unavailable",
+        )
+        return
     except Exception:
-        pass
+        logger.exception("Straddle WebSocket authentication failed")
+        await websocket.accept(subprotocol=auth_subprotocol)
+        await websocket.close(code=1011, reason="WebSocket authentication unavailable")
+        return
+
+    await websocket.accept(subprotocol=auth_subprotocol)
+    admin_token = auth_request.headers.get("x-admin-token")
+    if role == "admin" and admin_token and db is not None:
+        try:
+            await db.admin_sessions.update_one(
+                {"_id": admin_token},
+                {"$set": {"last_seen": datetime.now(timezone.utc).isoformat()}},
+            )
+        except Exception as exc:
+            logger.warning(
+                "Could not update Admin activity from Straddle WebSocket (%s)",
+                type(exc).__name__,
+            )
 
     try:
         while True:
@@ -8126,7 +8201,7 @@ async def cas_status(role: str = Depends(require_cas_desk_user)):
         raise HTTPException(500, "CAS status unavailable")
     await _persist_cas_auto_log()
     await _persist_cas_auto_log()
-    # Broker readiness diagnostics remain Admin-only; sanitize guest-facing errors.
+    # Broker readiness, Auto Trade execution state, and order fills belong to the Admin.
     if role == "guest":
         plain = status.get("plain") or {}
         if plain.get("last_error"):
@@ -8145,13 +8220,8 @@ async def cas_status(role: str = Depends(require_cas_desk_user)):
                 "live_trading": (status.get("settings") or {}).get("live_trading"),
                 "debug_mode": (status.get("settings") or {}).get("debug_mode"),
                 "watch_indexes": (status.get("settings") or {}).get("watch_indexes"),
-                "auto_trade_enabled": (status.get("settings") or {}).get("auto_trade_enabled"),
-                "auto_trade_mode": (status.get("settings") or {}).get("auto_trade_mode"),
-                "auto_trade_lots": (status.get("settings") or {}).get("auto_trade_lots"),
-                "auto_bullish_pts": (status.get("settings") or {}).get("auto_bullish_pts"),
-                "auto_bearish_pts": (status.get("settings") or {}).get("auto_bearish_pts"),
             },
-            "auto_trade": status.get("auto_trade") or {},
+            "auto_trade": {},
             "config": {
                 "lots": (status.get("config") or {}).get("lots"),
                 "live_trading": (status.get("config") or {}).get("live_trading"),
@@ -8166,7 +8236,7 @@ async def cas_status(role: str = Depends(require_cas_desk_user)):
             "state": {
                 "activated": state.get("activated"),
                 "fired_indexes": state.get("fired_indexes"),
-                "fills": state.get("fills") or [],
+                "fills": [],
                 "timings": state.get("timings") or [],
                 "last_ltp": state.get("last_ltp") or {},
                 "baseline_close": state.get("baseline_close") or {},
@@ -13137,7 +13207,7 @@ async def _boot_rest():
     global straddle_sampler_task, poll_watchdog_task, journal_eod_task, member_alert_cleanup_task
     global market_intel_task, market_intel_stop, adr_task, adr_stop, event_calendar_task
     global order_execution_audit_cleanup_task
-    global order_execution_runtime, publisher_quote_runtime, order_execution_runtime_error
+    global order_execution_runtime, order_execution_runtime_error
     await _ensure_mongo_indexes()
     try:
         await _ensure_order_execution_indexes()
@@ -13146,19 +13216,6 @@ async def _boot_rest():
         order_execution_runtime_error = "Order Execution MongoDB indexes could not be verified"
         logger.exception("Order Execution indexes unavailable; runtime will remain disabled")
     from order_execution_runtime import OrderExecutionRuntime
-    from oi_service import INDEX_CONFIG
-
-    publisher_quote_runtime = OrderExecutionRuntime(
-        db=db,
-        account_provider=_order_execution_account_context,
-        settings_provider=_load_order_execution_settings,
-        instrument_provider=lambda: tracker.kite_service.instrument_rows()
-        if tracker and tracker.kite_service
-        else [],
-        index_config_provider=lambda: INDEX_CONFIG,
-        live_gate=_order_execution_live_is_armed,
-    )
-    tracker.set_kite_quote_requester(publisher_quote_runtime.read_publisher_quote)
     try:
         await asyncio.wait_for(tracker.load_credentials(), timeout=20)
     except Exception as e:
@@ -13170,7 +13227,16 @@ async def _boot_rest():
     await tracker.start()
 
     if order_execution_runtime_error is None:
-        order_execution_runtime = publisher_quote_runtime
+        order_execution_runtime = OrderExecutionRuntime(
+            db=db,
+            account_provider=_order_execution_account_context,
+            settings_provider=_load_order_execution_settings,
+            instrument_provider=lambda: tracker.kite_service.instrument_rows()
+            if tracker and tracker.kite_service
+            else [],
+            index_config_provider=lambda: INDEX_CONFIG,
+            live_gate=_order_execution_live_is_armed,
+        )
         await order_execution_runtime.start()
     try:
         import cas_bridge
@@ -13229,14 +13295,6 @@ async def _shutdown():
             await order_execution_runtime.stop()
         except Exception:
             logger.exception("Could not stop Order Execution runtime")
-    if (
-        publisher_quote_runtime is not None
-        and publisher_quote_runtime is not order_execution_runtime
-    ):
-        try:
-            await publisher_quote_runtime.stop()
-        except Exception:
-            logger.exception("Could not stop publisher Kite quote queue")
     try:
         if tracker:
             await tracker.stop()

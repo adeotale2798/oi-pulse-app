@@ -4,6 +4,46 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "25.01",
+    date: "2026-12-02",
+    user: [
+      "Publisher OI quotes now run independently of Order Execution queue waits and cooldowns.",
+    ],
+    admin: [
+      "OI uses its publisher Kite client directly; Order Execution keeps its own paced request queue and 429 cooldown.",
+    ],
+  },
+  {
+    version: "25.00",
+    date: "2026-12-02",
+    user: [
+      "Hidden Market Intel, Global Markets/ADRs, and Alerts pages are no longer accessible through direct API calls; Straddle streaming now follows sign-in and page visibility.",
+    ],
+    admin: [
+      "Straddle WebSocket access now requires a valid session and role-specific page visibility. Browser credentials use a dedicated WebSocket subprotocol rather than a URL query parameter.",
+    ],
+  },
+  {
+    version: "24.78",
+    date: "2026-12-02",
+    user: [
+      "Order Execution remains focused on account-level Kill Switch and Auto RM; CAS is no longer listed as an active product surface.",
+    ],
+    admin: [
+      "Agent and product guidance now marks CAS as frozen and keeps Kill Switch/Auto RM as separate active features; no runtime behavior changed.",
+    ],
+  },
+  {
+    version: "24.77",
+    date: "2026-12-02",
+    user: [
+      "Guest CAS views no longer expose Admin Auto Trade activity or broker order/fill details.",
+    ],
+    admin: [
+      "Guest /cas/status responses omit Admin Auto Trade state/configuration and broker fill/order details; Admin responses and CAS controls are unchanged.",
+    ],
+  },
+  {
     version: "24.76",
     date: "2026-12-02",
     user: [

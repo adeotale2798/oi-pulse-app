@@ -80,13 +80,10 @@ compaction and deletion.
 
 Retention: OI / straddle samples default to **96 hours** so Friday’s session survives the weekend and Monday pre-open (`SNAPSHOT_RETENTION_HOURS` / `STRADDLE_RETENTION_HOURS`). Prune also floors at the previous trading day’s open. Weekend / holiday / pre-open APIs resolve `session_anchor_date` (last trading day) for history, straddle, and banners. After configured market close, OI polling stops; **GIFT Nifty** continues on its own schedule.
 
-Publisher OI, ticker, straddle, VIX/GIFT, and Order Execution REST quote reads
-share the Order Execution request queue and per-API-key cooldown. Concurrent
-quote reads using the same Kite client are combined when their instrument types
-match and the merged request stays within Kite's 500-instrument limit; existing
-per-index option-chain batches remain intact. Quote requests are paced at least
-1.05 seconds apart, and a 429 enters the shared bounded cooldown without an
-immediate token-based retry.
+Publisher OI quote reads use the publisher Kite client directly and do not enter
+Order Execution's request queue or cooldown. Order Execution REST requests keep
+their own per-API-key pacing and bounded 429 cooldown; those waits do not delay
+publisher OI polling.
 
 Member journal entries, billing records, and audit events currently have no
 automatic expiry. A subscription lapse, refund, cancellation, or admin

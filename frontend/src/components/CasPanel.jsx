@@ -140,6 +140,7 @@ export default function CasPanel({ isAdmin = false, isKiteMode = false, onOpenKi
       return "expiry";
     }
   });
+  const visibleCasArm = isAdmin ? casArm : "expiry";
   const [autoLots, setAutoLots] = useState(1);
   const [btStart, setBtStart] = useState("");
   const [btEnd, setBtEnd] = useState("");
@@ -551,23 +552,25 @@ export default function CasPanel({ isAdmin = false, isKiteMode = false, onOpenKi
             className="flex flex-wrap gap-1 rounded-md border border-slate-200 bg-slate-50 p-1"
             data-testid="cas-arm-toggle"
           >
-            <button
-              type="button"
-              onClick={() => persistArm("auto")}
-              className={`px-3 h-8 text-[11px] font-semibold rounded-sm ${
-                casArm === "auto"
-                  ? "bg-sky-700 text-white"
-                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
-              }`}
-              data-testid="cas-arm-auto"
-            >
-              15:20 Auto Trade · BUY one
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => persistArm("auto")}
+                className={`px-3 h-8 text-[11px] font-semibold rounded-sm ${
+                  visibleCasArm === "auto"
+                    ? "bg-sky-700 text-white"
+                    : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+                }`}
+                data-testid="cas-arm-auto"
+              >
+                15:20 Auto Trade · BUY one
+              </button>
+            )}
             <button
               type="button"
               onClick={() => persistArm("expiry")}
               className={`px-3 h-8 text-[11px] font-semibold rounded-sm ${
-                casArm === "expiry"
+                visibleCasArm === "expiry"
                   ? "bg-emerald-700 text-white"
                   : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
               }`}
@@ -577,7 +580,7 @@ export default function CasPanel({ isAdmin = false, isKiteMode = false, onOpenKi
             </button>
           </div>
 
-          {casArm === "expiry" && (
+          {visibleCasArm === "expiry" && (
           <>
           <div
             className={`sticky top-0 z-20 rounded-md border px-3 py-2 shadow-sm backdrop-blur-sm ${toneBox}`}
@@ -828,7 +831,7 @@ export default function CasPanel({ isAdmin = false, isKiteMode = false, onOpenKi
           </>
           )}
 
-          {casArm === "auto" && (
+          {isAdmin && visibleCasArm === "auto" && (
           <section
             className="rounded-md border border-sky-200 bg-sky-50/40 p-3 space-y-3"
             data-testid="cas-auto-trade"
@@ -1026,7 +1029,7 @@ export default function CasPanel({ isAdmin = false, isKiteMode = false, onOpenKi
           </section>
           )}
 
-          {casArm === "expiry" && (
+          {visibleCasArm === "expiry" && (
           <>
           {/* Admin-only provider readiness diagnostics, collapsed by default. */}
           {isAdmin && (
@@ -1233,54 +1236,56 @@ export default function CasPanel({ isAdmin = false, isKiteMode = false, onOpenKi
             )}
           </section>
 
-          {/* Fills */}
-          <div className="rounded-md border border-slate-200 bg-white overflow-hidden">
-            <div className="px-3 py-2 border-b border-slate-100 text-xs font-semibold text-slate-700">
-              Today&apos;s fills ({fills.length})
-            </div>
-            {fills.length === 0 ? (
-              <div className="px-3 py-6 text-center text-xs text-slate-400">
-                No sells yet. After Activate, fills appear here when CAS fires.
+          {/* Broker order and fill details are private to the Admin account. */}
+          {isAdmin && (
+            <div className="rounded-md border border-slate-200 bg-white overflow-hidden">
+              <div className="px-3 py-2 border-b border-slate-100 text-xs font-semibold text-slate-700">
+                Today&apos;s fills ({fills.length})
               </div>
-            ) : (
-              <div className="overflow-auto">
-                <table className="w-full text-xs font-mono-data">
-                  <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
-                    <tr>
-                      <th className="text-left px-2 py-1.5">Time</th>
-                      <th className="text-left px-2 py-1.5">Index</th>
-                      <th className="text-left px-2 py-1.5">Leg</th>
-                      <th className="text-left px-2 py-1.5">Symbol</th>
-                      <th className="text-right px-2 py-1.5">Qty</th>
-                      <th className="text-left px-2 py-1.5">Order</th>
-                      <th className="text-left px-2 py-1.5">Mode</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {fills.map((f, i) => (
-                      <tr key={i} className="border-t border-slate-100" data-testid="cas-fill-row">
-                        <td className="px-2 py-1.5">{String(f.ts || "").slice(11, 19) || "—"}</td>
-                        <td className="px-2 py-1.5">{f.index}</td>
-                        <td className="px-2 py-1.5">
-                          {f.opt_type} {f.strike}
-                        </td>
-                        <td className="px-2 py-1.5">{f.tradingsymbol}</td>
-                        <td className="px-2 py-1.5 text-right">{f.quantity}</td>
-                        <td className="px-2 py-1.5">{String(f.order_id || "—")}</td>
-                        <td className="px-2 py-1.5">
-                          {f.dry_run ? (
-                            <span className="text-emerald-700">Paper</span>
-                          ) : (
-                            <span className="text-rose-700 font-semibold">Live</span>
-                          )}
-                        </td>
+              {fills.length === 0 ? (
+                <div className="px-3 py-6 text-center text-xs text-slate-400">
+                  No sells yet. After Activate, fills appear here when CAS fires.
+                </div>
+              ) : (
+                <div className="overflow-auto">
+                  <table className="w-full text-xs font-mono-data">
+                    <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                      <tr>
+                        <th className="text-left px-2 py-1.5">Time</th>
+                        <th className="text-left px-2 py-1.5">Index</th>
+                        <th className="text-left px-2 py-1.5">Leg</th>
+                        <th className="text-left px-2 py-1.5">Symbol</th>
+                        <th className="text-right px-2 py-1.5">Qty</th>
+                        <th className="text-left px-2 py-1.5">Order</th>
+                        <th className="text-left px-2 py-1.5">Mode</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+                    </thead>
+                    <tbody>
+                      {fills.map((f, i) => (
+                        <tr key={i} className="border-t border-slate-100" data-testid="cas-fill-row">
+                          <td className="px-2 py-1.5">{String(f.ts || "").slice(11, 19) || "—"}</td>
+                          <td className="px-2 py-1.5">{f.index}</td>
+                          <td className="px-2 py-1.5">
+                            {f.opt_type} {f.strike}
+                          </td>
+                          <td className="px-2 py-1.5">{f.tradingsymbol}</td>
+                          <td className="px-2 py-1.5 text-right">{f.quantity}</td>
+                          <td className="px-2 py-1.5">{String(f.order_id || "—")}</td>
+                          <td className="px-2 py-1.5">
+                            {f.dry_run ? (
+                              <span className="text-emerald-700">Paper</span>
+                            ) : (
+                              <span className="text-rose-700 font-semibold">Live</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
           </>
           )}
         </>

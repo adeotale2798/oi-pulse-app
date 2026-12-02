@@ -1,6 +1,18 @@
 // Lightweight reconnection wrapper for Straddle WebSocket
 import { isSiteWalkthroughPath } from "@/lib/siteWalkthroughApi";
 
+function getStoredAuthToken(key) {
+  try {
+    const token = sessionStorage.getItem(key);
+    if (token) return token;
+  } catch (_) {}
+  try {
+    return localStorage.getItem(key) || "";
+  } catch (_) {
+    return "";
+  }
+}
+
 export function connectStraddleWS(index, opts = {}, onMessage, onOpen, onClose, options = {}) {
   if (isSiteWalkthroughPath()) {
     return { stop: () => {}, isStarted: () => false };
@@ -24,20 +36,19 @@ export function connectStraddleWS(index, opts = {}, onMessage, onOpen, onClose, 
   if (opts.expiry) params.set("expiry", opts.expiry);
   if (opts.position) params.set("position", opts.position);
   if (opts.qty) params.set("qty", String(opts.qty));
-  // Admin token for WS auth (query param required by browser WS API).
-  // Never log the full URL — tokens would leak to DevTools / log shippers.
-  try {
-    const tok = sessionStorage.getItem("oi_admin_token");
-    if (tok) params.set("admin_token", tok);
-  } catch (_) {}
+  // Browser WebSockets cannot set auth headers; use a subprotocol so the token
+  // is not exposed in URLs that may be recorded by proxies.
+  const adminToken = getStoredAuthToken("oi_admin_token");
+  const guestToken = adminToken ? "" : getStoredAuthToken("oi_guest_token");
+  const protocols = ["straddle-auth"];
+  if (adminToken) protocols.push(`admin.${adminToken}`);
+  else if (guestToken) protocols.push(`guest.${guestToken}`);
 
   const wsUrl = `${urlOrigin}/api/ws/straddle/${encodeURIComponent(index)}?${params.toString()}`;
   if (process.env.NODE_ENV !== "production") {
-    const safe = new URLSearchParams(params);
-    if (safe.has("admin_token")) safe.set("admin_token", "[redacted]");
     console.log(
       "[Straddle WS] Connecting to:",
-      `${urlOrigin}/api/ws/straddle/${encodeURIComponent(index)}?${safe.toString()}`,
+      wsUrl,
     );
   }
 
@@ -89,7 +100,7 @@ export function connectStraddleWS(index, opts = {}, onMessage, onOpen, onClose, 
   function start() {
     if (stopped) return;
     try {
-      ws = new WebSocket(wsUrl);
+      ws = new WebSocket(wsUrl, protocols);
       ws.onopen = () => {
         if (stopped) return;
         started = true;
@@ -103,12 +114,22 @@ export function connectStraddleWS(index, opts = {}, onMessage, onOpen, onClose, 
         if (stopped) return;
         try { const d = JSON.parse(ev.data); if (onMessage) onMessage(d); } catch (e) { console.error("[Straddle WS] Parse error:", e); }
       };
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         started = false;
+        const accessDenied = event?.code === 4401 || event?.code === 4403;
         if (process.env.NODE_ENV !== "production") {
-          console.log("[Straddle WS] Closed, reconnecting in", backoff, "ms");
+          console.log(
+            accessDenied
+              ? "[Straddle WS] Access denied; reconnect disabled"
+              : "[Straddle WS] Closed, reconnecting in",
+            ...(accessDenied ? [] : [backoff, "ms"]),
+          );
         }
         if (onClose) onClose();
+        if (accessDenied) {
+          stopped = true;
+          return;
+        }
         if (stopped) return;
         scheduleReconnect();
       };
