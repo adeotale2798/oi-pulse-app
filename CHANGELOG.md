@@ -1,5 +1,70 @@
 # Changelog
 
+## V25.29 — 2026-12-02
+
+Load the sidebar note immediately, and show a retryable error instead of
+appearing blank when the note cannot be fetched.
+
+## V25.28 — 2026-12-02
+
+Prevent the first index-quote request from being lost during market-status
+startup, and show an explicit loading state for OI Change data.
+
+## V25.27 — 2026-12-02
+
+Truncate the GIFT NIFTY label with an ellipsis in narrow phone quote cards.
+
+## V25.26 — 2026-12-02
+
+Move the StrikLenz mark beside the My Positions page heading, not its Live
+Positions section heading.
+
+## V25.25 — 2026-12-02
+
+Balance the upcoming and past-events scroll areas when the past section is open,
+and show separate counts for upcoming and past records.
+
+## V25.24 — 2026-12-02
+
+Wrap timeframe pills within narrow dashboard panels, preventing labels from
+compressing when the side panel is open.
+
+## V25.23 — 2026-12-02
+
+Separate upcoming and expanded past event lists into independent scroll regions
+so opening past records does not add them to the upcoming list's scroll area.
+
+## V25.22 — 2026-12-02
+
+Show full minute timeframe labels on desktop while preserving compact phone
+labels. Keep timeframe hover styling within its row so pills are not obscured.
+
+## V25.21 — 2026-12-02
+
+Give the combined Economic Events and NSE Holidays list a bounded, touch-friendly
+scroll region on both desktop and phone layouts.
+
+## V25.20 — 2026-12-02
+
+Prevent quote cards from crowding or truncating when all three core indices
+are enabled; NIFTY and GIFT NIFTY now share a wider grid allocation.
+
+## V25.19 — 2026-12-02
+
+Show the full “GIFT NIFTY” name in the paired mobile quote card without
+truncating the label.
+
+## V25.18 — 2026-12-02
+
+Restore scrolling through the full Events directory after expanding past
+records; the desktop directory scroll region now sizes to its grid row.
+
+## V25.17 — 2026-12-02
+
+Stack Call and Put OI changes at all viewport widths and simplify the
+percentage annotation to prevent overlap and improve legibility. Apply the
+existing shared ATM distance-guide settings to the Open Interest chart.
+
 ## V25.16 — 2026-12-02
 
 Slightly enlarge the OI Change page-title mark on phones to match other

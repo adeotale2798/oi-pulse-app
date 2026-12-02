@@ -259,6 +259,38 @@ describe("OIChart", () => {
       .filter((line) => /^[+-]\d/.test(line.textContent))).toHaveLength(0);
   });
 
+  it("uses the configured ATM interval when drawing guides", async () => {
+    const current = {
+      index: "NIFTY",
+      expiry: "2026-11-26",
+      atm: 10000,
+      price: 10000,
+      strikes: Array.from({ length: 61 }, (_, index) => ({
+        strike: 9700 + index * 10,
+        pe_oi: 1000,
+        ce_oi: 1200,
+      })),
+    };
+
+    await act(async () => {
+      root.render(
+        <OIChart
+          current={current}
+          previous={null}
+          mode="kite"
+          atm={10000}
+          atmDistanceGuidesEnabled
+          atmDistanceGuideIntervalPct={1}
+        />,
+      );
+    });
+
+    const guideLabels = Array.from(container.querySelectorAll('[data-testid="reference-line"]'))
+      .map((line) => line.textContent)
+      .filter((label) => /^[+-]\d/.test(label));
+    expect(guideLabels).toEqual(["-1%", "+1%", "-2%", "+2%", "-3%", "+3%"]);
+  });
+
   it("keeps tapped P&L visible until dismissed while keeping hover and keyboard access", async () => {
     const position = (unrealised) => ({
       index: "NIFTY",

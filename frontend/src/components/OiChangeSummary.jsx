@@ -5,6 +5,7 @@ export function OiChangeValues({
   summary,
   historyReady,
   historyError = false,
+  loading = false,
   availableHistoryMin = 0,
   formatDelta,
   className = "",
@@ -15,18 +16,18 @@ export function OiChangeValues({
     {
       key: "ce",
       label: "Call",
-      value: summary ? `${approximate ? "≈ " : ""}${formatDelta(summary.ce)}` : "—",
+      value: summary ? `${approximate ? "≈ " : ""}${formatDelta(summary.ce)}` : (loading ? "Loading" : "—"),
       title: summary
         ? `${approximate ? `Approximate · only ${Number(availableHistoryMin || 0).toFixed(1)} min of history · ` : ""}${summary.cePct.toFixed(2)}% of starting OI`
-        : (historyError ? "Historical OI temporarily unavailable" : "Waiting for a prior snapshot"),
+        : (loading ? "Loading OI change data" : (historyError ? "Historical OI temporarily unavailable" : "Waiting for a prior snapshot")),
     },
     {
       key: "pe",
       label: "Put",
-      value: summary ? `${approximate ? "≈ " : ""}${formatDelta(summary.pe)}` : "—",
+      value: summary ? `${approximate ? "≈ " : ""}${formatDelta(summary.pe)}` : (loading ? "Loading" : "—"),
       title: summary
         ? `${approximate ? `Approximate · only ${Number(availableHistoryMin || 0).toFixed(1)} min of history · ` : ""}${summary.pePct.toFixed(2)}% of starting OI`
-        : (historyError ? "Historical OI temporarily unavailable" : "Waiting for a prior snapshot"),
+        : (loading ? "Loading OI change data" : (historyError ? "Historical OI temporarily unavailable" : "Waiting for a prior snapshot")),
     },
   ];
 
@@ -34,8 +35,9 @@ export function OiChangeValues({
     <div
       role="group"
       aria-label="Call and put OI changes"
+      aria-busy={loading && !summary}
       data-testid={isSummary ? "oi-change-bottom-values" : "oi-change-header-values"}
-      className={`${isSummary ? "grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2" : "flex flex-col items-start gap-y-1 sm:flex-row sm:items-center sm:gap-x-3"} ${className}`}
+      className={`${isSummary ? "grid grid-cols-1 gap-y-2" : "flex flex-col items-start gap-y-1"} ${className}`}
     >
       {metrics.map((metric) => {
         const delta = summary?.[metric.key];
@@ -53,7 +55,7 @@ export function OiChangeValues({
           >
             <span
               className={isSummary
-                ? "shrink-0 whitespace-nowrap text-[11px] font-medium text-slate-500 dark:text-slate-400 sm:text-xs"
+                ? "shrink-0 whitespace-nowrap text-[11px] font-semibold text-slate-700 dark:text-slate-200 sm:text-xs"
                 : "text-[10px] font-semibold text-slate-950 dark:text-slate-200 sm:text-xs"}
             >
               {metric.label} OI{isSummary ? " change" : ""}:
@@ -61,7 +63,7 @@ export function OiChangeValues({
             <span className="inline-flex min-w-0 items-baseline gap-1 whitespace-nowrap">
               <span
                 data-testid={isSummary ? `summary-${metric.key}-change` : undefined}
-                className={`font-mono-data font-bold tabular-nums ${isSummary ? "text-lg sm:text-2xl" : "text-sm sm:text-base"} ${valueTone}`}
+                className={`font-mono-data font-bold leading-tight tabular-nums ${isSummary ? "text-lg sm:text-xl" : "text-sm sm:text-base"} ${valueTone}`}
                 title={metric.title}
               >
                 {metric.value}
@@ -70,9 +72,9 @@ export function OiChangeValues({
                 <span
                   data-testid={`summary-${metric.key}-percent`}
                   title={`${changePct.toFixed(2)}% of starting OI`}
-                  className="shrink-0 text-[9px] font-normal text-slate-500 dark:text-slate-400 sm:text-[10px]"
+                  className="shrink-0 text-[9px] font-medium text-slate-600 dark:text-slate-300 sm:text-[10px]"
                 >
-                  {changePct.toFixed(2)}%<span className="hidden sm:inline"> of starting OI</span>
+                  {changePct.toFixed(2)}%
                 </span>
               )}
             </span>
@@ -87,6 +89,7 @@ export default function OiChangeSummary({
   summary,
   historyReady,
   historyError = false,
+  loading = false,
   availableHistoryMin = 0,
   timeframeLabel,
   timeframe,
@@ -175,10 +178,16 @@ export default function OiChangeSummary({
 
         <div className="min-w-0 space-y-2">
           {!summary && (
-            <p className="text-[10px] text-slate-500 dark:text-slate-400" role={historyError ? "alert" : undefined}>
-              {historyError
-                ? "Current OI is available, but historical snapshots could not be read; change values will return when history storage recovers."
-                : "Waiting for a prior snapshot"}
+            <p
+              className="text-[10px] text-slate-500 dark:text-slate-400"
+              role={loading ? "status" : (historyError ? "alert" : undefined)}
+              aria-live={loading ? "polite" : undefined}
+            >
+              {loading
+                ? "Loading OI change data"
+                : (historyError
+                  ? "Current OI is available, but historical snapshots could not be read; change values will return when history storage recovers."
+                  : "Waiting for a prior snapshot")}
             </p>
           )}
           <OiChangeValues
@@ -186,6 +195,7 @@ export default function OiChangeSummary({
             summary={summary}
             historyReady={historyReady}
             historyError={historyError}
+            loading={loading}
             availableHistoryMin={availableHistoryMin}
             formatDelta={formatDelta}
           />

@@ -203,6 +203,8 @@ export default function Sidebar({
   const [isAdmin, setIsAdmin] = useState(false);
   const [noteUpdatedAt, setNoteUpdatedAt] = useState(null);
   const [loadingNote, setLoadingNote] = useState(true);
+  const [noteLoadError, setNoteLoadError] = useState(false);
+  const [noteLoadAttempt, setNoteLoadAttempt] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
   // Re-render every 15s so inactive-index stale flash (>2 min) stays accurate.
   const [, setAgeTick] = useState(0);
@@ -256,32 +258,53 @@ export default function Sidebar({
   useEffect(() => {
     let alive = true;
     const load = async () => {
+      let api;
       try {
-        const api = (await import('@/lib/api')).api;
-        const noteResp = await api.get('/sidebar/note').catch(() => ({ data: { text: "", updated_at: null } }));
-        if (!alive) return;
-        const text = noteResp.data?.text || "";
-        setNote(text);
-        setEditText(text);
-        setNoteUpdatedAt(noteResp.data?.updated_at || null);
-        // One-shot auth for note editing — further updates via Dashboard broadcast.
-        try {
-          const { data } = await api.get('/auth/state');
-          if (!alive) return;
-          if (!isAuthStateUsable(data)) return;
-          const admin = Boolean(data?.is_admin) && !data?.is_guest;
-          setIsAdmin(admin);
-          if (admin) setIsEditing(!text);
-        } catch (_) {
-          /* ignore */
-        }
+        api = (await import('@/lib/api')).api;
       } catch (e) {
-        // ignore
+        if (alive) {
+          console.error("Sidebar note load failed.", e);
+          setNoteLoadError(true);
+          setLoadingNote(false);
+        }
+        return;
+      }
+
+      // Start auth alongside the note request so a slow role lookup cannot hide saved text.
+      const authRequest = api.get('/auth/state')
+        .then(({ data }) => data)
+        .catch(() => null);
+      let loadedText = "";
+      let noteLoaded = false;
+      try {
+        const noteResp = await api.get('/sidebar/note');
+        const noteData = noteResp?.data;
+        if (!noteData || typeof noteData.text !== "string") {
+          throw new Error("Sidebar note response was invalid.");
+        }
+        if (!alive) return;
+        loadedText = noteData.text;
+        noteLoaded = true;
+        setNote(loadedText);
+        setEditText(loadedText);
+        setNoteUpdatedAt(noteData.updated_at || null);
+        setNoteLoadError(false);
+      } catch (e) {
+        if (alive) {
+          console.error("Sidebar note load failed.", e);
+          setNoteLoadError(true);
+        }
       } finally {
         if (alive) setLoadingNote(false);
       }
+
+      const data = await authRequest;
+      if (!alive || !isAuthStateUsable(data)) return;
+      const admin = Boolean(data?.is_admin) && !data?.is_guest;
+      setIsAdmin(admin);
+      if (admin && noteLoaded) setIsEditing(!loadedText);
     };
-    const boot = setTimeout(load, 1500);
+    void load();
     const onState = (e) => {
       if (!alive) return;
       const data = e?.detail;
@@ -299,10 +322,15 @@ export default function Sidebar({
     } catch (_) { /* noop */ }
     return () => {
       alive = false;
-      clearTimeout(boot);
       window.removeEventListener("oi-admin-auth-state", onState);
     };
-  }, []);
+  }, [noteLoadAttempt]);
+
+  const retryNoteLoad = () => {
+    setNoteLoadError(false);
+    setLoadingNote(true);
+    setNoteLoadAttempt((attempt) => attempt + 1);
+  };
 
   const saveNote = async () => {
     try {
@@ -729,7 +757,7 @@ export default function Sidebar({
       <div className="p-4 border-t border-slate-200 bg-white">
         <div className="flex items-center justify-between gap-2 min-h-[1.25rem]">
           <Label className="text-[10px] uppercase tracking-widest text-slate-500">Note</Label>
-          {isAdmin && !!note && !isEditing && !loadingNote && (
+          {isAdmin && !!note && !isEditing && !loadingNote && !noteLoadError && (
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -755,6 +783,18 @@ export default function Sidebar({
         <div className="mt-2">
           {loadingNote ? (
             <p className="text-sm text-slate-400">Loading…</p>
+          ) : noteLoadError ? (
+            <div className="text-sm text-rose-700" role="alert">
+              <p>Unable to load the note. Check your connection and retry.</p>
+              <button
+                type="button"
+                onClick={retryNoteLoad}
+                data-testid="note-retry"
+                className="mt-2 px-3 py-1 text-sm rounded border border-rose-300 text-rose-800 hover:bg-rose-50"
+              >
+                Retry
+              </button>
+            </div>
           ) : (
             <>
               {!isAdmin && !note && (
@@ -778,12 +818,16 @@ export default function Sidebar({
                         <button type="button" onClick={eraseNote} className="px-3 py-1 text-sm rounded border text-slate-700">Erase</button>
                         <button type="button" onClick={() => { setEditText(note); setIsEditing(false); }} className="px-3 py-1 text-sm rounded border text-slate-700">Cancel</button>
                       </div>
-                      <div className="mt-2 text-xs text-slate-500">Saved at: {noteUpdatedAt ? new Date(noteUpdatedAt).toLocaleString() : '—'}</div>
+                      <div className="mt-2 text-xs text-slate-500">
+                        {noteUpdatedAt ? `Saved at: ${new Date(noteUpdatedAt).toLocaleString()}` : note ? "Saved time unavailable" : "Not saved yet"}
+                      </div>
                     </>
                   ) : (
                     <div className="p-3 border rounded bg-gray-50 shadow-sm">
                       <div className="text-sm text-slate-700 whitespace-pre-wrap">{note}</div>
-                      <div className="mt-2 text-xs text-slate-500">Saved at: {noteUpdatedAt ? new Date(noteUpdatedAt).toLocaleString() : '—'}</div>
+                      <div className="mt-2 text-xs text-slate-500">
+                        {noteUpdatedAt ? `Saved at: ${new Date(noteUpdatedAt).toLocaleString()}` : note ? "Saved time unavailable" : "Not saved yet"}
+                      </div>
                     </div>
                   )}
                 </div>

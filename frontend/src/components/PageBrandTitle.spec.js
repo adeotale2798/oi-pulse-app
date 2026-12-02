@@ -26,4 +26,13 @@ describe("PageBrandTitle", () => {
     expect(markup).not.toContain("NIFTY");
     expect(markup).toContain("OI Change");
   });
+
+  it("places the shared mark before the My Positions title", () => {
+    const markup = renderToStaticMarkup(
+      <PageBrandTitle title="My Positions" testId="positions-page-title" />,
+    );
+
+    expect(markup).toContain('data-testid="positions-page-title"');
+    expect(markup.indexOf("<svg")).toBeLessThan(markup.indexOf("My Positions"));
+  });
 });

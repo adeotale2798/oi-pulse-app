@@ -4,6 +4,115 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "25.29",
+    date: "2026-12-02",
+    user: [
+      "The sidebar note loads immediately and shows a retry action if its saved content cannot be fetched.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.28",
+    date: "2026-12-02",
+    user: [
+      "Index quotes no longer remain blank when market status arrives during startup; OI Change shows when its initial data is loading.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.27",
+    date: "2026-12-02",
+    user: [
+      "GIFT NIFTY labels now truncate with an ellipsis when phone quote cards are narrow.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.26",
+    date: "2026-12-02",
+    user: [
+      "The StrikLenz mark now sits beside the My Positions page heading.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.25",
+    date: "2026-12-02",
+    user: [
+      "Opening past events balances the upcoming and past lists, with separate record counts.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.24",
+    date: "2026-12-02",
+    user: [
+      "Timeframe buttons keep readable labels and wrap cleanly when the side panel is open.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.23",
+    date: "2026-12-02",
+    user: [
+      "Expanded past events and holidays now have their own scroll area, separate from upcoming events.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.22",
+    date: "2026-12-02",
+    user: [
+      "Desktop timeframe choices now show full minute labels, and hovering no longer hides a pill beneath the chart.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.21",
+    date: "2026-12-02",
+    user: [
+      "Economic events and NSE holidays now scroll within their list on desktop and phones.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.20",
+    date: "2026-12-02",
+    user: [
+      "Mobile quote cards remain readable when all three core indices are enabled.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.19",
+    date: "2026-12-02",
+    user: [
+      "The paired mobile quote now labels GIFT NIFTY by its full name.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.18",
+    date: "2026-12-02",
+    user: [
+      "Scrolling in the Events directory now reaches past events and holidays after they are expanded.",
+    ],
+    admin: [
+      "The Events list scroll region sizes to its available grid row without changing its ordering or filters.",
+    ],
+  },
+  {
+    version: "25.17",
+    date: "2026-12-02",
+    user: [
+      "Call and Put OI change values stay on separate rows with clearer labels and less crowded percentages.",
+      "Open Interest now follows the same configured ATM distance guides as OI Change.",
+    ],
+    admin: [
+      "The existing ATM-guide toggle and interval setting are shared; no new setting or OI calculation was added.",
+    ],
+  },
+  {
     version: "25.16",
     date: "2026-12-02",
     user: [

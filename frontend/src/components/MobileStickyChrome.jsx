@@ -174,6 +174,13 @@ export default function MobileStickyChrome({
   }
   const tabTitle = tipParts.join(" · ");
   const many = usesIndexOverflow(list);
+  const giftPrice = Number(giftNiftyQuote?.last ?? giftNiftyQuote?.ltp);
+  const hasGiftQuote = !chromeSlim
+    && list.includes("NIFTY")
+    && Number.isFinite(giftPrice)
+    && giftPrice > 0;
+  const gridColumnCount = many ? (hasGiftQuote ? 4 : 3) : list.length + (hasGiftQuote ? 1 : 0);
+  const indexGridColumns = gridColumnCount >= 4 ? "grid-cols-4" : gridColumnCount >= 3 ? "grid-cols-3" : "grid-cols-2";
 
   const chip = (idx) => {
     const active = idx === activeIndex;
@@ -201,10 +208,9 @@ export default function MobileStickyChrome({
       : pctTxt
         ? `Today's change ${pctTxt}`
         : "";
-    const giftPrice = Number(giftNiftyQuote?.last ?? giftNiftyQuote?.ltp);
     const giftChange = giftNiftyQuote?.change == null ? null : Number(giftNiftyQuote.change);
     const giftPct = giftNiftyQuote?.change_pct == null ? null : Number(giftNiftyQuote.change_pct);
-    const showGiftQuote = idx === "NIFTY" && !chromeSlim && Number.isFinite(giftPrice) && giftPrice > 0;
+    const showGiftQuote = idx === "NIFTY" && hasGiftQuote;
     const giftMove = Number.isFinite(giftPct) ? giftPct : giftChange;
     const giftMoveCls = giftMove > 0.05
       ? "text-emerald-700 dark:text-emerald-300"
@@ -227,7 +233,7 @@ export default function MobileStickyChrome({
         type="button"
         onClick={() => onSelectIndex?.(idx)}
         data-testid={`mobile-index-${idx}`}
-        className={`min-w-0 rounded-xl border text-left transition-colors ${
+        className={`min-w-0 ${showGiftQuote || (many && hasGiftQuote) ? "col-span-2" : ""} rounded-xl border text-left transition-colors ${
           chromeSlim ? "px-1 py-0.5" : "px-1.5 py-1.5"
         } ${
           active
@@ -289,8 +295,11 @@ export default function MobileStickyChrome({
                   data-testid="gift-nifty-session-indicator"
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${giftSessionOpen ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}
                 />
-                <span className="truncate text-[10px] font-bold text-slate-700 dark:text-slate-200">
-                  GIFT
+                <span
+                  className="min-w-0 truncate text-[9px] font-bold tracking-tight text-slate-700 dark:text-slate-200"
+                  data-testid="gift-nifty-inline-label"
+                >
+                  GIFT NIFTY
                 </span>
               </div>
               <div className="mt-0.5 truncate font-mono-data text-[11px] font-semibold tabular-nums text-slate-800 dark:text-slate-100" data-testid="gift-nifty-inline-price">
@@ -314,7 +323,7 @@ export default function MobileStickyChrome({
       <div className="px-2 py-1.5 space-y-1">
         <div className="flex items-center gap-2">
         <div
-          className={`min-w-0 flex-1 grid gap-1 ${many || list.length >= 3 ? "grid-cols-3" : "grid-cols-2"}`}
+          className={`min-w-0 flex-1 grid gap-1 ${indexGridColumns}`}
           data-testid="mobile-index-switcher"
         >
           {many ? (

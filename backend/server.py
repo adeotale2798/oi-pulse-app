@@ -5713,13 +5713,17 @@ class SidebarNoteIn(BaseModel):
 @api_router.get("/sidebar/note")
 async def get_sidebar_note():
     """Public: return the stored sidebar note (text + updated_at)."""
+    if db is None:
+        raise HTTPException(503, "Sidebar note is temporarily unavailable")
+    # Only a missing record is an empty note; a Mongo outage must stay visible to clients.
     try:
         doc = await db.settings.find_one({"_id": "sidebar_note"}, {"_id": 0})
         if not doc:
             return {"text": "", "updated_at": None}
         return doc
-    except Exception:
-        return {"text": "", "updated_at": None}
+    except (AutoReconnect, ServerSelectionTimeoutError) as exc:
+        logger.error("Sidebar note lookup failed because MongoDB is unavailable: %s", exc)
+        raise HTTPException(503, "Sidebar note is temporarily unavailable") from exc
 
 
 @api_router.post("/sidebar/note")

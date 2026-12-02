@@ -571,6 +571,7 @@ export default function PositionsPanel({
   onDeskAiRadar,
   tickerByIndex = null,
   allowRiskView = true,
+  showTitleLogo = true,
 }) {
   const [positions, setPositions] = useState([]);
   const [positionsView, setPositionsView] = useState("book");
@@ -1519,7 +1520,9 @@ export default function PositionsPanel({
         <div className="positions-panel-heading flex flex-wrap items-center gap-2">
           <div className="positions-panel-title-group flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <div className="positions-panel-title-main flex min-w-0 items-center gap-2">
-              <OiPulseLogo className="w-5 h-5 overflow-hidden rounded-md shrink-0" pulse={false} />
+              {showTitleLogo && (
+                <OiPulseLogo className="w-5 h-5 overflow-hidden rounded-md shrink-0" pulse={false} />
+              )}
               <div className="whitespace-nowrap text-sm font-semibold leading-tight text-slate-900">Live Positions</div>
               <span className="text-[10px] font-mono-data bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded-sm" title="Open legs">
                 {stats.openCount} open

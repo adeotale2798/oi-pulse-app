@@ -213,10 +213,11 @@
 
 /* Timeframe pill hover */
 .tf-pill {
-  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 .tf-pill:hover {
-  transform: translateY(-1px);
+  position: relative;
+  z-index: 1;
   box-shadow: 0 6px 14px -10px rgba(15, 55, 70, 0.35);
 }
 
