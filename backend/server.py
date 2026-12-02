@@ -2793,9 +2793,9 @@ async def _latest_oi_snapshot(
 
 
 async def _oi_snapshot_find_one(filt: dict, sort_dir: int):
-    """One oi_snapshots row. sort_dir: 1 oldest, -1 newest. Never hits Kite."""
+    """Read one history row and let storage failures reach the API status layer."""
     if db is None:
-        return None
+        raise RuntimeError("OI snapshot history storage is unavailable")
     sort = [("timestamp", sort_dir)]
     try:
         return await asyncio.wait_for(
@@ -2810,10 +2810,10 @@ async def _oi_snapshot_find_one(filt: dict, sort_dir: int):
                 db.oi_snapshots.find_one(filt, sort=sort, projection={"_id": 0}),
                 timeout=3.0,
             )
-        except Exception:
-            return None
-    except Exception:
-        return None
+        except Exception as exc:
+            raise RuntimeError("OI snapshot history read failed") from exc
+    except Exception as exc:
+        raise RuntimeError("OI snapshot history read failed") from exc
 
 
 async def _find_previous_snapshot(
@@ -3047,10 +3047,17 @@ async def get_oi_change(
     also_windows: Dict[str, Any] = {}
     prev_doc = None
     history_ready = False
+    history_error = False
     available_min = 0.0
-    for item in gathered:
+    for (job_key, _lookback, _extra), item in zip(jobs, gathered):
         if isinstance(item, Exception):
-            logger.warning("[get_oi_change] lookback failed: %s", item)
+            logger.warning(
+                "[get_oi_change] lookback %s failed (%s)",
+                job_key,
+                type(item).__name__,
+            )
+            if job_key == "prev":
+                history_error = True
             continue
         key, payload = item
         if key == "prev":
@@ -3075,6 +3082,7 @@ async def get_oi_change(
         "minutes": minutes,
         "history_ready": history_ready,
         "available_history_minutes": available_min,
+        "history_error": history_error,
         "also_windows": {
             key: {**window, "previous": _public_oi_snapshot(window.get("previous"))}
             for key, window in also_windows.items()

@@ -404,6 +404,33 @@ def test_timeframe_anchor_strict_window(monkeypatch):
     payload = r.json()
     assert payload["previous"] is None
     assert payload["history_ready"] is False
+    assert payload["history_error"] is False
+
+
+def test_oi_change_marks_history_store_failure_without_hiding_current(monkeypatch):
+    class FailingHistoryCollection:
+        async def find_one(self, *args, **kwargs):
+            raise RuntimeError("MongoDB unavailable")
+
+    ft = FakeTracker()
+    now = datetime.now(timezone.utc)
+    ft.last_snapshot["NIFTY"] = {
+        "index": "NIFTY",
+        "timestamp": now.isoformat(),
+        "price": 12345.0,
+        "atm": 12300,
+        "strikes": [{"strike": 12300, "ce_oi": 100000, "pe_oi": 90000}],
+    }
+    monkeypatch.setattr(server, "tracker", ft)
+    monkeypatch.setattr(server, "db", type("DB", (), {"oi_snapshots": FailingHistoryCollection()})())
+
+    response = _desk_user_client().get("/api/oi/NIFTY/change", params={"minutes": 5})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["current"]["timestamp"] == now.isoformat()
+    assert payload["previous"] is None
+    assert payload["history_error"] is True
 
 
 def test_change_batches_also_windows(monkeypatch):

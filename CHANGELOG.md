@@ -1,5 +1,9 @@
 # Changelog
 
+## V24.76 — 2026-12-02
+
+Distinguish a missing OI baseline from a failed history-store read. Keep the current OI chain visible when possible, and tell users when OI-change values are unavailable because historical snapshots could not be read.
+
 ## V24.75 — 2026-12-02
 
 Make the Alerts inbox show all server-approved index alerts by default, while retaining the active-index filter as an option. Surface refresh failures in the inbox and return an explicit API error when alert storage cannot be read, instead of presenting the failure as “No alerts yet.”

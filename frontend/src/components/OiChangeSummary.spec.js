@@ -101,4 +101,25 @@ describe("OiChangeSummary", () => {
     expect(container.querySelector('[data-testid="summary-ce"]').textContent).toContain("—");
     expect(container.querySelector('[data-testid="change-summary"]').textContent).toContain("Waiting for a prior snapshot");
   });
+
+  it("explains when history storage failed instead of presenting it as warm-up", () => {
+    act(() => root.render(
+      <OiChangeSummary
+        summary={null}
+        historyReady={false}
+        historyError
+        timeframeLabel="15 mins"
+        timeframe={15}
+        onTimeframeChange={jest.fn()}
+        formatDelta={formatDelta}
+      />,
+    ));
+
+    expect(container.querySelector('[data-testid="summary-ce"]').textContent).toContain("History temporarily unavailable");
+    expect(container.querySelector('[data-testid="change-summary"]').textContent)
+      .toContain("historical snapshots could not be read");
+    expect(container.querySelector('[data-testid="change-summary"]').textContent)
+      .not.toContain("Waiting for a prior snapshot");
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  });
 });

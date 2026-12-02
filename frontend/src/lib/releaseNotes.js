@@ -4,6 +4,16 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.76",
+    date: "2026-12-02",
+    user: [
+      "OI Change now distinguishes a missing baseline during warm-up from a temporary failure reading historical snapshots.",
+    ],
+    admin: [
+      "The /oi/{index}/change API marks baseline history read failures while preserving the current OI chain; no OI delta is inferred without a readable baseline.",
+    ],
+  },
+  {
     version: "24.75",
     date: "2026-12-02",
     user: [

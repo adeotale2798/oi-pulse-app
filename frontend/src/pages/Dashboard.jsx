@@ -1253,6 +1253,7 @@ export default function Dashboard({ demoMode = false }) {
   }, [loadStatus, demoMode]);
 
   const [historyReady, setHistoryReady] = useState(true);
+  const [historyReadError, setHistoryReadError] = useState(false);
   const [availableHistoryMin, setAvailableHistoryMin] = useState(0);
   const [changeBundle, setChangeBundle] = useState(null);
   const [expiryReady, setExpiryReady] = useState(false);
@@ -1329,6 +1330,7 @@ export default function Dashboard({ demoMode = false }) {
     setCurrent(data.current);
     setPrevious(data.previous);
     setHistoryReady(data.history_ready !== false);
+    setHistoryReadError(data.history_error === true);
     setAvailableHistoryMin(Number(data.available_history_minutes || 0));
     availableFetchedAtRef.current = Date.now();
     setDataStatus(data.data_status || null);
@@ -1467,6 +1469,7 @@ export default function Dashboard({ demoMode = false }) {
             previous: data.previous,
             history_ready: data.history_ready,
             available_history_minutes: data.available_history_minutes,
+            history_error: data.history_error === true,
             data_status: data.data_status,
             also_windows: data.also_windows || {},
             expiry: exp || data.current?.expiry || null,
@@ -2068,6 +2071,7 @@ export default function Dashboard({ demoMode = false }) {
         timestamp: null,
       });
       setPrevious(null);
+      setHistoryReadError(false);
     }
   }, [activeIndex, applyOiPayload]);
 
@@ -3146,7 +3150,7 @@ export default function Dashboard({ demoMode = false }) {
                   />
                   </div>
                 )}
-                {activeTab === "oi-change" && !historyReady && (() => {
+                {activeTab === "oi-change" && !historyReady && !historyReadError && (() => {
                   // Live countdown: available minutes grows by (now - fetchedAt).
                   const elapsedSinceFetchSec = Math.max(0, (warmingTick - availableFetchedAtRef.current) / 1000);
                   const liveAvailMin = availableHistoryMin + elapsedSinceFetchSec / 60;
@@ -3456,6 +3460,7 @@ export default function Dashboard({ demoMode = false }) {
                     <OiChangeSummary
                       summary={changeSummary}
                       historyReady={historyReady}
+                      historyError={historyReadError}
                       timeframeLabel={timeframeLabel}
                       timeframe={timeframe}
                       onTimeframeChange={setTimeframe}

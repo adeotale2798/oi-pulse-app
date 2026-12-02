@@ -3,6 +3,7 @@ import TimeframePills from "@/components/TimeframePills";
 export default function OiChangeSummary({
   summary,
   historyReady,
+  historyError = false,
   timeframeLabel,
   timeframe,
   onTimeframeChange,
@@ -32,13 +33,13 @@ export default function OiChangeSummary({
       key: "ce",
       label: "Call OI change",
       value: summary ? `${approximate ? "≈ " : ""}${formatDelta(summary.ce)}` : "—",
-      percent: summary ? `${approximate ? "≈ " : ""}${summary.cePct.toFixed(2)}% of starting OI` : "Waiting for a prior snapshot",
+      percent: summary ? `${approximate ? "≈ " : ""}${summary.cePct.toFixed(2)}% of starting OI` : (historyError ? "History temporarily unavailable" : "Waiting for a prior snapshot"),
     },
     {
       key: "pe",
       label: "Put OI change",
       value: summary ? `${approximate ? "≈ " : ""}${formatDelta(summary.pe)}` : "—",
-      percent: summary ? `${approximate ? "≈ " : ""}${summary.pePct.toFixed(2)}% of starting OI` : "Waiting for a prior snapshot",
+      percent: summary ? `${approximate ? "≈ " : ""}${summary.pePct.toFixed(2)}% of starting OI` : (historyError ? "History temporarily unavailable" : "Waiting for a prior snapshot"),
     },
   ];
 
@@ -121,7 +122,13 @@ export default function OiChangeSummary({
             <span className="truncate text-[10px] text-slate-500 dark:text-slate-400">{metric.percent}</span>
           </div>
         ))}
-        {!summary && <p className="text-[10px] text-slate-500 dark:text-slate-400">Waiting for a prior snapshot</p>}
+        {!summary && (
+          <p className="text-[10px] text-slate-500 dark:text-slate-400" role={historyError ? "alert" : undefined}>
+            {historyError
+              ? "Current OI is available, but historical snapshots could not be read; change values will return when history storage recovers."
+              : "Waiting for a prior snapshot"}
+          </p>
+        )}
       </div>
 
       <div className="space-y-2 font-mono-data">
