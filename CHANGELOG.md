@@ -1,5 +1,35 @@
 # Changelog
 
+## V25.01 — 2026-12-02
+
+Decouple publisher OI quote polling from Order Execution's shared Kite request
+queue and 429 cooldown. OI now calls its publisher Kite client directly, while
+Order Execution retains its own paced request queue.
+
+## V25.00 — 2026-12-02
+
+Start the V25 major release line and close two page-access gaps: guests can no
+longer call Market Intel, Global Markets/ADRs, or Alerts APIs when their
+dashboard page is hidden, and the Straddle WebSocket now requires an active
+session plus page visibility. Browser WebSocket credentials use a dedicated
+subprotocol instead of a URL query parameter to avoid routine URL logging.
+
+## V24.78 — 2026-12-02
+
+Mark CAS as discontinued and frozen for future work. Clarify that account-level Kill Switch and Auto RM remain active Order Execution features, separate from CAS. No order-execution runtime behavior changed.
+
+## V24.77 — 2026-12-02
+
+Keep CAS status read-only for guests while withholding Admin Auto Trade state, execution configuration, and broker order/fill details from guest API responses and the guest UI. Admin CAS behavior is unchanged.
+
+## V24.76 — 2026-12-02
+
+Distinguish a missing OI baseline from a failed history-store read. Keep the current OI chain visible when possible, and tell users when OI-change values are unavailable because historical snapshots could not be read.
+
+## V24.75 — 2026-12-02
+
+Make the Alerts inbox show all server-approved index alerts by default, while retaining the active-index filter as an option. Surface refresh failures in the inbox and return an explicit API error when alert storage cannot be read, instead of presenting the failure as “No alerts yet.”
+
 ## V24.74 — 2026-12-01
 
 Fix the Overnight Gap Brief requesting session OI for disabled indices. The brief now checks evidence only for enabled desk indices, so unavailable snapshots for an index that is not on the desk no longer hide valid OI from the active indices.

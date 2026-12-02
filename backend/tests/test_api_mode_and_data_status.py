@@ -83,7 +83,7 @@ def test_mode_endpoint_accepts_valid_and_rejects_invalid(monkeypatch):
         server.app.dependency_overrides.pop(server.require_admin, None)
 
 
-def test_get_alerts_returns_empty_list_when_mongo_is_unreachable(monkeypatch):
+def test_get_alerts_returns_service_unavailable_when_mongo_is_unreachable(monkeypatch):
     class FailingAlertsCollection:
         def find(self, *args, **kwargs):
             raise RuntimeError("SSL handshake failed")
@@ -95,8 +95,8 @@ def test_get_alerts_returns_empty_list_when_mongo_is_unreachable(monkeypatch):
 
     client = _desk_user_client()
     r = client.get("/api/alerts", params={"limit": 10})
-    assert r.status_code == 200
-    assert r.json() == {"alerts": []}
+    assert r.status_code == 503
+    assert r.json() == {"detail": "Alerts temporarily unavailable"}
 
 
 @pytest.mark.parametrize("path", ["/api/alerts", "/api/membership/alerts"])
@@ -404,6 +404,81 @@ def test_timeframe_anchor_strict_window(monkeypatch):
     payload = r.json()
     assert payload["previous"] is None
     assert payload["history_ready"] is False
+    assert payload["history_error"] is False
+
+
+def test_oi_change_marks_history_store_failure_without_hiding_current(monkeypatch):
+    class FailingHistoryCollection:
+        async def find_one(self, *args, **kwargs):
+            raise RuntimeError("MongoDB unavailable")
+
+    ft = FakeTracker()
+    now = datetime.now(timezone.utc)
+    ft.last_snapshot["NIFTY"] = {
+        "index": "NIFTY",
+        "timestamp": now.isoformat(),
+        "price": 12345.0,
+        "atm": 12300,
+        "strikes": [{"strike": 12300, "ce_oi": 100000, "pe_oi": 90000}],
+    }
+    monkeypatch.setattr(server, "tracker", ft)
+    monkeypatch.setattr(server, "db", type("DB", (), {"oi_snapshots": FailingHistoryCollection()})())
+
+    response = _desk_user_client().get("/api/oi/NIFTY/change", params={"minutes": 5})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["current"]["timestamp"] == now.isoformat()
+    assert payload["previous"] is None
+    assert payload["history_error"] is True
+    assert payload["also_windows"]["session"]["history_error"] is True
+
+
+def test_failed_session_lookback_does_not_reuse_timeframe_baseline(monkeypatch):
+    ft = FakeTracker()
+    now = datetime(2026, 8, 19, 5, 0, tzinfo=timezone.utc)
+    session_open = server._session_open_utc_for_anchor(now)
+    current = {
+        "index": "NIFTY",
+        "timestamp": now.isoformat(),
+        "strikes": [],
+    }
+    timeframe_previous = {
+        "index": "NIFTY",
+        "timestamp": (now - timedelta(minutes=16)).isoformat(),
+        "strikes": [],
+    }
+    ft.last_snapshot["NIFTY"] = current
+
+    class SessionReadFailureCollection:
+        async def find_one(self, query, sort=None, projection=None):
+            ts_filter = query.get("timestamp") or {}
+            if (
+                ts_filter.get("$lte") == session_open.isoformat()
+                or ts_filter.get("$gt") == session_open.isoformat()
+            ):
+                raise RuntimeError("session history unavailable")
+            return timeframe_previous if "$lte" in ts_filter else None
+
+    monkeypatch.setattr(server, "tracker", ft)
+    monkeypatch.setattr(
+        server,
+        "db",
+        type("DB", (), {"oi_snapshots": SessionReadFailureCollection()})(),
+    )
+
+    response = _desk_user_client().get(
+        "/api/oi/NIFTY/change",
+        params={"minutes": 15},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["history_error"] is False
+    assert payload["previous"]["timestamp"] == timeframe_previous["timestamp"]
+    session_window = payload["also_windows"]["session"]
+    assert session_window["previous"] is None
+    assert session_window["history_error"] is True
 
 
 def test_change_batches_also_windows(monkeypatch):
@@ -709,9 +784,29 @@ def test_guest_cas_status_hides_admin_provider_readiness(monkeypatch):
             "egress_ip": "203.0.113.1",
             "summary": "Whitelist this address in Kite",
         },
-        "state": {},
+        "state": {
+            "fills": [{
+                "order_id": "admin-cas-order-123",
+                "tradingsymbol": "NIFTY26DEC25000CE",
+                "quantity": 75,
+                "price": 125.5,
+            }],
+        },
         "config": {"has_token": True, "product": "NRML"},
-        "settings": {},
+        "settings": {
+            "auto_trade_enabled": True,
+            "auto_trade_mode": "live",
+            "auto_trade_lots": 2,
+            "auto_bullish_pts": 15,
+            "auto_bearish_pts": 15,
+        },
+        "auto_trade": {
+            "status": "EXECUTED",
+            "order_id": "admin-auto-order-456",
+            "tradingsymbol": "NIFTY26DEC25000CE",
+            "quantity": 75,
+            "test_log": [{"order_id": "admin-test-order-789"}],
+        },
     }
 
     async def allow_role(_request: Request):
@@ -734,11 +829,19 @@ def test_guest_cas_status_hides_admin_provider_readiness(monkeypatch):
         assert "live_ready_summary" not in guest_payload["plain"]
         assert "kite" not in guest_response.text.lower()
         assert "203.0.113.1" not in guest_response.text
+        assert guest_payload["auto_trade"] == {}
+        assert guest_payload["state"]["fills"] == []
+        assert not any(key.startswith("auto_") for key in guest_payload["settings"])
+        assert "admin-cas-order-123" not in guest_response.text
+        assert "admin-auto-order-456" not in guest_response.text
+        assert "admin-test-order-789" not in guest_response.text
 
         role["value"] = "admin"
         admin_response = client.get("/api/cas/status")
         assert admin_response.status_code == 200
         assert admin_response.json()["live_readiness"]["egress_ip"] == "203.0.113.1"
+        assert admin_response.json()["state"]["fills"][0]["order_id"] == "admin-cas-order-123"
+        assert admin_response.json()["auto_trade"]["order_id"] == "admin-auto-order-456"
     finally:
         server.app.dependency_overrides.pop(server.require_cas_desk_user, None)
 

@@ -8,6 +8,18 @@ testing, documentation, and release checks below are recorded by the AI tool
 performing the work. This is the single source of truth; do not create a
 parallel checklist.
 
+## Frozen scope: CAS
+
+CAS is discontinued and frozen; its retained files are legacy source only.
+Never inspect, change, test, audit, document, or otherwise work on CAS; leave
+its retained implementation, UI, API, tests, and runbooks untouched. This
+includes the 15:20 CAS Auto Trade and CAS expiry automation.
+
+The account-level Kill Switch and Auto RM are active, separate Order Execution
+features. When directly requested, use [`ORDER_EXECUTION.md`](./ORDER_EXECUTION.md)
+and its focused tests; working on them does not authorize CAS changes. Do not
+confuse Auto RM with CAS Auto Trade.
+
 ## 1. Read the required contracts first
 
 - [ ] Read [`AGENTS.md`](../AGENTS.md).
@@ -19,7 +31,8 @@ parallel checklist.
 - [ ] Read the relevant domain contract:
   - [`docs/DATA.md`](./DATA.md) for Mongo/OI data.
   - [`docs/ABOUT.md`](./ABOUT.md) for API/auth behavior.
-  - [`docs/CAS_AUTO_TRADE_15_20.md`](./CAS_AUTO_TRADE_15_20.md) for CAS.
+  - [`docs/ORDER_EXECUTION.md`](./ORDER_EXECUTION.md) for active Kill Switch
+    and Auto RM work only.
   - [`docs/DEVELOPMENT.md`](./DEVELOPMENT.md) for UI, API, and index work.
 
 ## 2. Establish scope before editing
@@ -31,8 +44,10 @@ parallel checklist.
   adding new code.
 - [ ] Confirm whether the change touches protected live data. Without explicit
   administrator approval for that exact behavior, do not change Positions, OI,
-  OI Change, Open Interest, strike/expiry math, Straddle, CAS, snapshot
+  OI Change, Open Interest, strike/expiry math, Straddle, snapshot
   freshness/order, broker-book mapping, or polling semantics.
+- [ ] Keep CAS out of scope under the frozen-scope rule above; do not inspect,
+  test, audit, or modify its retained implementation.
 - [ ] Preserve existing route paths, response keys, auth ownership, test ids,
   and guest/admin boundaries.
 - [ ] Check whether the change adds or changes an external API/provider. If so,
@@ -71,8 +86,9 @@ application files are untouched.
   unexpected registry, script, native-binary, or broad transitive changes.
 - [ ] Check install scripts and post-install behavior. Never execute an
   untrusted package or paste credentials into package tooling.
-- [ ] Check secrets, auth, Kite, MongoDB, OI, Positions, Straddle, CAS, and
-  broker/payment boundaries for changed behavior or newly reachable code.
+- [ ] Check secrets, auth, Kite, MongoDB, OI, Positions, Straddle, active Order
+  Execution (Kill Switch and Auto RM), and broker/payment boundaries for
+  changed behavior or newly reachable code.
 - [ ] Run the package manager's immutable/frozen install when available, then
   run focused tests, the complete applicable test suite, lint, compilation,
   production build, and `git diff --check`.
@@ -149,11 +165,12 @@ Backend checklist:
   settings, data, or operational runbook changes:
   `docs/ARCHITECTURE.md`, `docs/ABOUT.md`, `docs/DATA.md`,
   `docs/DEVELOPMENT.md`, `docs/LOCAL_SETUP.md`, `docs/HOSTING.md`,
-  `docs/CAS_AUTO_TRADE_15_20.md`, or a new `docs/decisions/ADR-NNN-*.md`.
+  `docs/ORDER_EXECUTION.md` for active Kill Switch/Auto RM, or a new
+  `docs/decisions/ADR-NNN-*.md`. Do not update CAS documentation.
 - [ ] Update [`CHANGELOG.md`](../CHANGELOG.md) with the user-visible change.
 - [ ] Bump all version files together:
   `VERSION`, `frontend/src/lib/appVersion.js`,
-  `frontend/package.json`, and `backend/app_version.py`.
+  `frontend/package.json`, `backend/app_version.py`, and `AGENTS.md`.
 - [ ] Update comments in code and the checklist/contracts when the change
   alters an invariant or operating rule.
 

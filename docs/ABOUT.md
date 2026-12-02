@@ -261,16 +261,16 @@ turns it back on.
 | GET | `/settings` / POST `/settings` | Admin desk settings (enabled indices, weekday dashboard defaults, lot sizes, suggestion visibility, alert windows, market close, trade-cycle persistence, OI Change ATM distance-guide visibility/interval, etc.) |
 | GET | `/public/login-preview/oi` | Public login preview: current NIFTY OI at a limited set of nearby strikes; no history. Returns `available: false` with an empty strike list when no snapshot exists; storage failures remain 503. |
 | GET | `/oi/{index}` | Latest snapshot (desk user; page visibility and plan entitlement enforced) |
-| GET | `/oi/{index}/change` | Current vs N-minutes-ago + multi-window deltas (desk user; page visibility and plan entitlement enforced) |
+| GET | `/oi/{index}/change` | Current vs N-minutes-ago + multi-window deltas (desk user; page visibility and plan entitlement enforced). If the current chain is available but its history lookup fails, `history_error` is `true`; no change is inferred from missing history. |
 | GET | `/history/{index}` | Snapshot timeline for Replay (desk user; page visibility and plan entitlement enforced) |
 | GET | `/expiries/{index}` / POST | Expiry list + selection (GET requires desk access; POST is Admin-only) |
-| GET | `/alerts` | Authenticated admin or approved guest reversal alerts (session-scoped; prior days purged at new open) |
+| GET | `/alerts` | Authenticated admin or approved guest reversal alerts (session-scoped; prior days purged at new open); alert-store failures return 503 rather than an empty success |
 | DELETE | `/alerts` | Admin-only: clear shared reversal alerts |
 | GET | `/tickers` | Index LTP / prev close cards with generic freshness indicators |
 | GET | `/tickers/extras` | India VIX, GIFT NIFTY, and session windows without provider identifiers |
 | GET | `/market/status` | Open/close helpers |
 | GET | `/market/fii-dii` | Cached NSE FII/DII cash (after 19:31 IST warm) |
-| GET | `/cas/status` | Classic CAS + Auto Trade snapshot (guests: reduced; Admin broker-readiness diagnostics are omitted) |
+| GET | `/cas/status` | Classic CAS status for Admins and guests when the Public page is enabled. Guest responses omit Auto Trade state/configuration and broker fill/order details; readiness diagnostics are Admin-only. |
 | POST | `/cas/settings` | Admin: classic CAS + Auto Trade times/thresholds/mode |
 | POST | `/cas/auto-trade/inject` | Admin Paper: fake first indicative (rehearsal before 15:20). Runbook: [CAS_AUTO_TRADE_15_20.md](./CAS_AUTO_TRADE_15_20.md) |
 | GET | `/vrp/{index}` | Volatility risk premium (EOD-ish; desk user with Open Interest access) |
@@ -315,7 +315,7 @@ turns it back on.
 `/telegram/huge-shift` is Admin-only; shift labels are validated and escaped before Telegram HTML rendering.
 
 ### WebSockets
-Spot and straddle WS endpoints (see `frontend/src/lib/spotWs.js`, `straddleWs.js`) — default `ws://localhost:8000`.
+Spot and straddle WS endpoints (see `frontend/src/lib/spotWs.js`, `straddleWs.js`) — default `ws://localhost:8000`. Straddle requires a valid desk session and the role's Straddle-page visibility setting; browser auth is sent in a dedicated WebSocket subprotocol, not in the URL.
 
 ---
 

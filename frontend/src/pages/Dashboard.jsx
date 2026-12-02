@@ -355,6 +355,7 @@ export default function Dashboard({ demoMode = false }) {
       : loadHiddenDashboardPages());
   }, [authState.is_member, memberPreferences.hidden_dashboard_pages]);
   const [alerts, setAlerts] = useState([]);
+  const [alertsLoadError, setAlertsLoadError] = useState(null);
   const [dataStatus, setDataStatus] = useState(null);
   const [strikesAround, setStrikesAround] = useState(loadStrikesAround);
   const [strikeRange, setStrikeRange] = useState({ min: null, max: null });
@@ -1252,6 +1253,7 @@ export default function Dashboard({ demoMode = false }) {
   }, [loadStatus, demoMode]);
 
   const [historyReady, setHistoryReady] = useState(true);
+  const [historyReadError, setHistoryReadError] = useState(false);
   const [availableHistoryMin, setAvailableHistoryMin] = useState(0);
   const [changeBundle, setChangeBundle] = useState(null);
   const [expiryReady, setExpiryReady] = useState(false);
@@ -1328,6 +1330,7 @@ export default function Dashboard({ demoMode = false }) {
     setCurrent(data.current);
     setPrevious(data.previous);
     setHistoryReady(data.history_ready !== false);
+    setHistoryReadError(data.history_error === true);
     setAvailableHistoryMin(Number(data.available_history_minutes || 0));
     availableFetchedAtRef.current = Date.now();
     setDataStatus(data.data_status || null);
@@ -1466,6 +1469,7 @@ export default function Dashboard({ demoMode = false }) {
             previous: data.previous,
             history_ready: data.history_ready,
             available_history_minutes: data.available_history_minutes,
+            history_error: data.history_error === true,
             data_status: data.data_status,
             also_windows: data.also_windows || {},
             expiry: exp || data.current?.expiry || null,
@@ -1624,15 +1628,14 @@ export default function Dashboard({ demoMode = false }) {
 
   const nseLive = nseCashSessionLive(status);
 
-  // Poll alerts — toast/sound for new backend alerts regardless of which
-  // dashboard tab is open (Positions, Straddle, etc.). Backend /alerts already
-  // filters by admin alert-focus indices; do not re-filter here or a stale
-  // client default can skip every toast while burning the cursor.
+  // Poll alerts regardless of the visible tab. The API owns role and alert-focus
+  // filtering; client-side index filtering can hide valid inbox entries.
   const loadAlerts = useCallback(async () => {
     try {
       const data = await fetchAlerts();
       const list = data.alerts || [];
       setAlerts(list);
+      setAlertsLoadError(null);
 
       if (!list.length) {
         // Empty poll must not leave cursor at null — otherwise the first real
@@ -1647,8 +1650,8 @@ export default function Dashboard({ demoMode = false }) {
         lastAlertIdRef.current = newestId;
         return;
       }
-      // NSE cash/F&O closed (or status not in yet): keep the list, never toast last-session spikes.
-      if (!nseLive || isMarketQuiescent(status)) {
+      // Do not toast historical session alerts while NSE cash/F&O is closed or status is unknown.
+      if (!nseLive) {
         lastAlertIdRef.current = newestId;
         return;
       }
@@ -1709,8 +1712,9 @@ export default function Dashboard({ demoMode = false }) {
       }
     } catch (e) {
       console.error("loadAlerts failed", e);
+      setAlertsLoadError("Alerts couldn't refresh. Automatic retry is active.");
     }
-  }, [push, nseLive, status, demoMode, playEntitledAlertSound, authState.is_admin]);
+  }, [push, nseLive, demoMode, playEntitledAlertSound, authState.is_admin]);
 
   const loadTickers = useCallback(async () => {
     try {
@@ -2067,6 +2071,7 @@ export default function Dashboard({ demoMode = false }) {
         timestamp: null,
       });
       setPrevious(null);
+      setHistoryReadError(false);
     }
   }, [activeIndex, applyOiPayload]);
 
@@ -2778,14 +2783,6 @@ export default function Dashboard({ demoMode = false }) {
     });
   }, [alerts, pushActivity, indexInAlertFocus]);
 
-  const focusedAlerts = useMemo(() => {
-    if (alertEnabledIndices == null) return alerts || [];
-    if (!Array.isArray(alertEnabledIndices) || !alertEnabledIndices.length) {
-      return alerts || [];
-    }
-    return (alerts || []).filter((a) => indexInAlertFocus(a.index));
-  }, [alerts, alertEnabledIndices, indexInAlertFocus]);
-
   const mobileIndexQuotes = useMemo(() => {
     const idxs = enabledIndices.length ? enabledIndices : INDICES;
     const out = {};
@@ -3153,7 +3150,7 @@ export default function Dashboard({ demoMode = false }) {
                   />
                   </div>
                 )}
-                {activeTab === "oi-change" && !historyReady && (() => {
+                {activeTab === "oi-change" && !historyReady && !historyReadError && (() => {
                   // Live countdown: available minutes grows by (now - fetchedAt).
                   const elapsedSinceFetchSec = Math.max(0, (warmingTick - availableFetchedAtRef.current) / 1000);
                   const liveAvailMin = availableHistoryMin + elapsedSinceFetchSec / 60;
@@ -3463,6 +3460,7 @@ export default function Dashboard({ demoMode = false }) {
                     <OiChangeSummary
                       summary={changeSummary}
                       historyReady={historyReady}
+                      historyError={historyReadError}
                       timeframeLabel={timeframeLabel}
                       timeframe={timeframe}
                       onTimeframeChange={setTimeframe}
@@ -3680,7 +3678,8 @@ export default function Dashboard({ demoMode = false }) {
                   {(tabOn("alerts")) && (
                     <TabsContent value="alerts" className="mt-0">
                     <AlertsPanel
-                      alerts={focusedAlerts}
+                      alerts={alerts}
+                      loadError={alertsLoadError}
                       onClear={handleClearAlerts}
                       activeIndex={activeIndex}
                       canClear={authState.is_admin}
@@ -3813,7 +3812,8 @@ export default function Dashboard({ demoMode = false }) {
                       visiblePages={dashboardPageIds}
                       adminPages={dashboardPageIds}
                       hideMarketIntel={!tabOn("market-intel")}
-                      alerts={focusedAlerts}
+                      alerts={alerts}
+                      alertsLoadError={alertsLoadError}
                       onClearAlerts={handleClearAlerts}
                       canClearAlerts={authState.is_admin}
                       activeIndex={activeIndex}

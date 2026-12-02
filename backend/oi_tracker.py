@@ -22,7 +22,6 @@ from collections import Counter
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 
-from kite_quote_scheduler import KiteQuoteProxy, QuoteRequester
 from oi_service import INDEX_CONFIG, KiteService
 from universe import DESK_IDS
 from poll_intervals import (
@@ -319,8 +318,6 @@ class OITracker:
     def __init__(self, db):
         self.db = db
         self.kite_service: Optional[KiteService] = None
-        self._kite_quote_requester: Optional[QuoteRequester] = None
-        self._kite_quote_loop: Optional[asyncio.AbstractEventLoop] = None
         # Do not enable demo/mock fallback in production. When no Kite
         # credentials are present the tracker enters OFFLINE mode and serves
         # historical DB snapshots only. This prevents synthetic/demo data being
@@ -365,28 +362,6 @@ class OITracker:
         self._fno_preload_task: Optional[asyncio.Task] = None
         self._instruments_lock = asyncio.Lock()
         self._instruments_dump_task: Optional[asyncio.Task] = None
-
-    def set_kite_quote_requester(self, requester: QuoteRequester) -> None:
-        self._kite_quote_requester = requester
-        self._kite_quote_loop = asyncio.get_running_loop()
-        self._attach_kite_quote_scheduler(self.kite_service)
-
-    def _attach_kite_quote_scheduler(self, service: Optional[KiteService]) -> None:
-        if (
-            service is None
-            or self._kite_quote_requester is None
-            or self._kite_quote_loop is None
-        ):
-            return
-        kite = service.kite
-        if isinstance(kite, KiteQuoteProxy):
-            kite = kite.original_client
-        service.kite = KiteQuoteProxy(
-            kite,
-            str(getattr(kite, "api_key", "") or ""),
-            self._kite_quote_requester,
-            self._kite_quote_loop,
-        )
 
     def ensure_index_slots(self, ids: List[str]) -> None:
         for idx in ids:
@@ -871,7 +846,6 @@ class OITracker:
         if api_key and access_token:
             try:
                 self.kite_service = KiteService(api_key, access_token)
-                self._attach_kite_quote_scheduler(self.kite_service)
                 self.mode = "kite"
                 self.last_error = None
                 self.offline_sticky = False
@@ -935,7 +909,6 @@ class OITracker:
             upsert=True,
         )
         self.kite_service = svc
-        self._attach_kite_quote_scheduler(self.kite_service)
         self.mode = "kite"
         self.last_error = None
         self.kite_user_id = uid or self.kite_user_id
