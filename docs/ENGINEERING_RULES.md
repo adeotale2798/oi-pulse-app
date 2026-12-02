@@ -76,6 +76,13 @@ If a value is on the Admin configuration form (`DEFAULT_SETTINGS` / `POST /setti
 - Publisher Kite owns OI. Guest and Pro books use the caller’s own Kite login.
   The admin daily P&L journal remains admin-only; Pro text journal entries are
   separately scoped to the authenticated member.
+- `OITracker` alone owns publisher full-chain OI snapshot requests. OI API reads
+  and new OI consumers use persisted `oi_snapshots`; they do not launch another
+  full-chain Kite request or block the poller with feature-specific work. The
+  existing Straddle premium sampler is a separate lightweight ATM quote path:
+  it shares provider-side limits, but must not write OI snapshots or update the
+  OI cache. A poll is fresh only after its snapshot upsert succeeds;
+  upstream/storage failures must remain visible.
 
 ## Database
 

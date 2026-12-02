@@ -1085,31 +1085,7 @@ def _public_extra_tickers_payload(payload: dict) -> dict:
     return public
 
 
-async def _store_oi_snapshot(snapshot: Dict[str, Any], *, index_name: Optional[str] = None) -> None:
-    """Persist one OI snapshot idempotently per (index, timestamp, expiry)."""
-    if tracker:
-        try:
-            await tracker.persist_snapshot(snapshot, index_name=index_name)
-            return
-        except Exception:
-            # fall back to direct DB persisted snapshot if tracker helper fails
-            pass
 
-    doc = dict(snapshot or {})
-    if index_name:
-        doc.setdefault("index", index_name)
-    doc["timestamp"] = doc.get("timestamp") or datetime.now(timezone.utc).isoformat()
-    created_at = datetime.now(timezone.utc).isoformat()
-    set_doc = {k: v for k, v in doc.items() if k != "created_at"}
-    await db.oi_snapshots.update_one(
-        {
-            "index": doc.get("index"),
-            "timestamp": doc.get("timestamp"),
-            "expiry": doc.get("expiry"),
-        },
-        {"$set": set_doc, "$setOnInsert": {"created_at": created_at}},
-        upsert=True,
-    )
 
 
 async def _persist_straddle_sample(index_name: str, snap: dict):
@@ -2120,14 +2096,6 @@ async def get_login_preview_oi():
             "available": False,
             "data_status": _build_data_status({}, market_is_open, None),
         }
-    if (
-        market_is_open
-        and tracker
-        and hasattr(tracker, "request_background_refresh")
-        and (age is None or age > 25)
-    ):
-        tracker.request_background_refresh(idx)
-
     allowed_snapshot_fields = ("timestamp", "expiry", "price", "atm")
     preview = {
         key: current[key]
@@ -2943,10 +2911,9 @@ async def get_oi_change(
 ):
     """Return current snapshot plus a time-based baseline snapshot for diffing.
 
-    Efficiency contract:
-      * Never hits Kite inline (avoids N-client stampede). Background poller is
-        the sole writer; if cache is stale we kick a single-flight refresh and
-        still return the latest known snapshot immediately.
+    Data-ownership contract:
+      * This route reads the durable snapshot stream only. It never schedules a
+        Kite request; publisher OI polling remains independent of page traffic.
       * GET never mutates tracker.selected_expiry.
       * Lookback is the snapshot at or before now−N (clamped to today's session
         open). The window slides every poll — it does not wait to accumulate N
@@ -2993,12 +2960,6 @@ async def get_oi_change(
             f"No data available for {idx}"
             + (" — market is closed and no cached snapshot yet." if not market_is_open else ""),
         )
-
-    # If cache is stale while market is open, kick ONE background refresh —
-    # do not block this request on Kite.
-    if market_is_open and tracker and hasattr(tracker, "request_background_refresh"):
-        if age is None or age > STALE_THRESHOLD_SECONDS:
-            tracker.request_background_refresh(idx, expiry=expiry)
 
     current_ts = current.get("timestamp")
     if not current_ts:
@@ -3359,43 +3320,13 @@ async def get_straddle(
     if idx not in INDEX_CONFIG:
         raise HTTPException(404, "Unknown index")
 
-    # Fetch a fresh snapshot if we don't have one cached
+    # Payoff reads use only a committed tracker snapshot or durable OI history.
     snap = tracker.last_snapshot.get(idx) if tracker else None
-    if not snap or (expiry and snap.get("expiry") != expiry):
-        try:
-            svc = tracker._get_service() if tracker else None
-            if not svc or not getattr(svc, "_loaded", False):
-                # Fall back to DB cache when offline / dump not ready.
-                doc = await asyncio.wait_for(
-                    db.oi_snapshots.find_one(
-                        {"index": idx, **({"expiry": expiry} if expiry else {})},
-                        sort=[("timestamp", -1)],
-                        projection={"_id": 0},
-                        maxTimeMS=1500,
-                    ),
-                    timeout=2.0,
-                )
-                if doc:
-                    snap = doc
-                else:
-                    raise HTTPException(503, "No data yet for straddle calculation")
-            else:
-                # Prefer lightweight ATM quote for premium; fall back to full chain.
-                if hasattr(svc, "get_atm_straddle_quote"):
-                    snap = await asyncio.to_thread(
-                        svc.get_atm_straddle_quote, idx, expiry or tracker.selected_expiry.get(idx)
-                    )
-                if not snap:
-                    snap = await asyncio.to_thread(svc.get_snapshot, idx, expiry or tracker.selected_expiry.get(idx))
-                if snap:
-                    snap["mode"] = tracker.mode
-                    if snap.get("strikes") and len(snap.get("strikes") or []) > 1:
-                        tracker.last_snapshot[idx] = snap
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.exception("get_straddle live fetch failed for %s", idx)
-            raise HTTPException(503, _sanitize_public_error(str(e)) or "Data feed temporarily unavailable")
+    selected_expiry = expiry or (
+        tracker.selected_expiry.get(idx) if tracker else None
+    )
+    if not snap or (selected_expiry and snap.get("expiry") != selected_expiry):
+        snap = await _latest_oi_snapshot(idx, selected_expiry, raise_on_error=True)
 
     if not snap:
         raise HTTPException(503, "No data yet for straddle calculation")
@@ -5877,17 +5808,6 @@ async def admin_refresh_day(
         today_ist, datetime.min.time().replace(hour=9, minute=15)
     ).replace(tzinfo=IST).astimezone(timezone.utc)
 
-    # 1) Clear ALL snapshots — today's session (which we are about to rebuild)
-    #    AND anything left over from previous days (which was causing the
-    #    "previous day is being pulled" complaint after a Fresh Pull, because
-    #    the history endpoints return everything within the retention window).
-    deleted = await db.oi_snapshots.delete_many({})
-    tracker.last_snapshot = {}  # force /change endpoint to re-fetch
-    logger.info(
-        f"[admin/refresh-day] deleted {deleted.deleted_count} snapshots (full wipe) — "
-        f"today session start {day_start_utc.isoformat()}"
-    )
-
     from oi_service import INDEX_CONFIG
     from market_hours import display_hours
 
@@ -5924,74 +5844,24 @@ async def admin_refresh_day(
         ).replace(tzinfo=IST),
     )
 
-    if tracker.mode == "kite" and tracker.kite_service:
-        # Real-data-only: one live poll per ENABLED index in parallel.
-        ksvc = tracker.kite_service
+    # The explicit reset and live repopulation share the poller's lock and
+    # single-flight fetch path so a manual refresh cannot race the scheduled writer.
+    deleted_count, live_pulled, poll_errors = await tracker.fresh_pull_snapshots(enabled)
+    backfilled = len(live_pulled)
+    for idx in live_pulled:
+        per_index_count[idx] = 1
+    logger.info(
+        "[admin/refresh-day] deleted %s snapshots (full wipe) — today session start %s",
+        deleted_count,
+        day_start_utc.isoformat(),
+    )
+    if tracker.mode != "kite":
+        logger.info(
+            "[admin/refresh-day] offline mode: skipping synthetic backfill "
+            "(no Kite credentials configured)"
+        )
 
-        async def _pull(idx: str):
-            try:
-                snap = await asyncio.wait_for(
-                    asyncio.to_thread(ksvc.get_snapshot, idx, tracker.selected_expiry.get(idx)),
-                    timeout=15.0,
-                )
-                return idx, snap, None
-            except Exception as e:
-                return idx, None, e
-
-        results = await asyncio.gather(*[_pull(idx) for idx in enabled])
-        for idx, snap, err in results:
-            if err is not None:
-                logger.warning(f"[refresh kite-live] {idx}: {err}")
-                continue
-            if snap:
-                snap["mode"] = "kite"
-                snap["source"] = "live"
-                tracker.last_snapshot[idx] = snap
-                await _store_oi_snapshot(snap, index_name=idx)
-                per_index_count[idx] += 1
-                backfilled += 1
-                live_pulled.append(idx)
-    else:
-        # OFFLINE mode (no Kite credentials): DO NOT synthesize or backfill
-        # mock/demo data. Creating synthetic history would expose fake values to
-        # end users which is unacceptable in production. Instead, simply leave
-        # the DB empty (we already cleared it above) and report that the
-        # backfill was skipped due to missing credentials.
-        logger.info("[admin/refresh-day] offline mode: skipping synthetic backfill (no Kite credentials configured)")
-        # backfilled remains 0
-
-    # 3) Immediate live poll for ALL enabled indices when market is open — skipped if
-    #    step 2 already performed the kite live pull (avoids double Kite quotes).
-    if tracker.oi_session_open():
-        if tracker.mode == "kite" and tracker.kite_service and not live_pulled:
-            try:
-                svc = tracker._get_service()
-
-                async def _live(idx: str):
-                    try:
-                        snap = await asyncio.wait_for(
-                            asyncio.to_thread(svc.get_snapshot, idx, tracker.selected_expiry.get(idx)),
-                            timeout=15.0,
-                        )
-                        return idx, snap, None
-                    except Exception as e:
-                        return idx, None, e
-
-                for idx, snap, err in await asyncio.gather(*[_live(idx) for idx in enabled]):
-                    if err is not None:
-                        logger.warning(f"[refresh live-poll] {idx}: {err}")
-                        continue
-                    if snap:
-                        snap["mode"] = tracker.mode
-                        snap["source"] = "live"
-                        tracker.last_snapshot[idx] = snap
-                        await _store_oi_snapshot(snap, index_name=idx)
-                        live_pulled.append(idx)
-            except Exception as e:
-                logger.warning(f"[admin/refresh-day] live poll block failed: {e}")
-        elif tracker.mode != "kite":
-            logger.info("[admin/refresh-day] market open but tracker offline — skipping immediate live poll")
-    else:
+    if not tracker.oi_session_open():
         # After close: seed `last_snapshot` from the last backfilled document so
         # /oi/{idx}/change serves the correct final tick immediately.
         for idx in enabled:
@@ -6013,19 +5883,26 @@ async def admin_refresh_day(
 
     return {
         "ok": True,
-        "deleted": deleted.deleted_count,
+        "deleted": deleted_count,
         "backfilled_snapshots": backfilled,
         "per_index_count": per_index_count,
         "indices_backfilled": successful_indices,
         "live_indices_pulled": live_pulled,
+        "failed_indices": [idx for idx, _error in poll_errors],
         "enabled_indices": enabled,
         "mode": tracker.mode,
         "session_start_ist": session_start.isoformat(),
         "session_end_ist": session_end.isoformat(),
         "message": (
-            f"Fresh Pull complete. Cleared {deleted.deleted_count} old snapshots and "
+            f"Fresh Pull complete. Cleared {deleted_count} old snapshots and "
             f"pulled live ticks for {', '.join(live_pulled) or 'none'} "
-            f"(enabled: {', '.join(enabled)}). Live polling continues automatically."
+            f"(enabled: {', '.join(enabled)}). "
+            + (
+                f"Live pull failed for {', '.join(idx for idx, _error in poll_errors)}; "
+                "the tracker will retry on its normal cadence."
+                if poll_errors
+                else "Live polling continues automatically."
+            )
         ),
     }
 
@@ -11708,19 +11585,23 @@ async def _order_execution_account_context(owner_id: str) -> Optional[dict]:
         account.get("broker_account_id") or account.get("broker_user_id") or ""
     )
     if role == "admin":
-        # A stale publisher session must not monitor a different linked Kite account.
-        kite = (
+        # Reject stale accounts and keep execution requests off the OI client.
+        publisher_kite = (
             tracker.kite_service.kite
             if tracker and tracker.kite_service and tracker.mode == "kite"
             else None
         )
         if (
-            not kite
+            not publisher_kite
             or str(getattr(tracker, "kite_user_id", "") or "") != broker_account_id
-            or not getattr(kite, "api_key", None)
-            or not getattr(kite, "access_token", None)
+            or not getattr(publisher_kite, "api_key", None)
+            or not getattr(publisher_kite, "access_token", None)
         ):
             return None
+        from kiteconnect import KiteConnect
+
+        kite = KiteConnect(api_key=publisher_kite.api_key)
+        kite.set_access_token(publisher_kite.access_token)
         return {
             "kite": kite,
             "api_key": kite.api_key,

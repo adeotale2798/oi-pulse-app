@@ -45,7 +45,15 @@ Auto Trade.
     math, Positions, broker-book/P&L mapping, Straddle, snapshot
     freshness, expiry selection, or poll semantics unless the administrator
     explicitly approves that exact behavior change. UI polish and safe settings
-    changes may proceed; otherwise stop and ask.
+    changes may proceed; otherwise stop and ask. `OITracker` is the sole owner
+    of publisher full-chain OI snapshot requests. OI read routes and new OI
+    features must use persisted snapshots, never launch a parallel full-chain
+    request or await feature-specific work in the capture/persist path. The
+    existing Straddle premium sampler is a separate lightweight ATM quote
+    path; it must not write OI snapshots or update the OI cache, and it shares
+    provider-side limits. A successful poll means the snapshot upsert
+    succeeded; failures must remain visible as stale/error state. Do not promise
+    zero gaps during Kite, network, MongoDB, or process outages.
 26. Before every edit, read [`CHANGE_CHECKLIST.md`](./CHANGE_CHECKLIST.md).
     Major/non-obvious frontend and backend behavior must have a concise
     why/invariant comment. If code changes invalidate a nearby comment, update

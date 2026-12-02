@@ -4,6 +4,7 @@ import hashlib
 from types import SimpleNamespace
 from typing import cast
 
+import kiteconnect
 import pytest
 from starlette.requests import Request
 
@@ -572,6 +573,50 @@ async def test_runtime_context_rejects_a_mismatched_member_broker_account(
 
     assert (context is not None) is expected_connected
     assert observed_sessions == [{"member_id": "user-a"}]
+
+
+@pytest.mark.asyncio
+async def test_admin_execution_context_uses_a_separate_publisher_kite_client(monkeypatch):
+    owner_id = order_execution_scope_id("admin", "KITE-ADMIN")
+    accounts = _AccountCollection([{
+        "owner_id": owner_id,
+        "user_id": "admin",
+        "broker_account_id": "KITE-ADMIN",
+        "role": "admin",
+    }])
+    publisher_kite = SimpleNamespace(
+        api_key="publisher-key", access_token="publisher-token"
+    )
+    tracker = SimpleNamespace(
+        kite_service=SimpleNamespace(kite=publisher_kite),
+        mode="kite",
+        kite_user_id="KITE-ADMIN",
+    )
+    created_clients = []
+
+    class _ExecutionKite:
+        def __init__(self, api_key):
+            self.api_key = api_key
+            self.access_token = None
+            created_clients.append(self)
+
+        def set_access_token(self, access_token):
+            self.access_token = access_token
+
+    monkeypatch.setattr(server, "db", SimpleNamespace(order_execution_accounts=accounts))
+    monkeypatch.setattr(server, "tracker", tracker)
+    monkeypatch.setattr(kiteconnect, "KiteConnect", _ExecutionKite)
+
+    context = await server._order_execution_account_context(owner_id)
+
+    assert context is not None
+    assert context["kite"] is created_clients[0]
+    assert context["kite"] is not publisher_kite
+    assert context["kite"].api_key == "publisher-key"
+    assert context["kite"].access_token == "publisher-token"
+    assert context["role"] == "admin"
+    assert context["broker_user_id"] == "KITE-ADMIN"
+    assert tracker.kite_service.kite is publisher_kite
 
 
 @pytest.mark.asyncio

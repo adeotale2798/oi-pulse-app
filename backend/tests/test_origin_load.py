@@ -277,7 +277,7 @@ def test_ensure_instruments_fresh_does_not_dump_on_event_loop():
 
 
 def test_poll_once_does_not_await_instrument_dump():
-    src = _fn(TRACKER, "_poll_once")
+    src = _fn(TRACKER, "_run_poll_cycle")
     assert "schedule_instruments_fresh" in src
     assert "await self.ensure_instruments_fresh" not in src
 

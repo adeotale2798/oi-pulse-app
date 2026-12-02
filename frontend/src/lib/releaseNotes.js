@@ -4,6 +4,62 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "25.35",
+    date: "2026-12-03",
+    user: [
+      "Straddle payoff now uses the latest committed OI snapshot instead of starting a separate full-chain request when its cache is empty.",
+    ],
+    admin: [
+      "The Straddle payoff endpoint no longer bypasses OITracker or updates its OI cache from an unpersisted chain response.",
+    ],
+  },
+  {
+    version: "25.34",
+    date: "2026-12-03",
+    user: [
+      "OI Change reads no longer trigger extra publisher requests. OI snapshots are marked fresh only after storage succeeds, and the dashboard keeps the last committed data visible during storage or feed trouble.",
+    ],
+    admin: [
+      "Publisher OI polling and Fresh Pull share a serialized path; transient Mongo write failures are retried, and poll status exposes pending writes, active fetches, and retries.",
+    ],
+  },
+  {
+    version: "25.33",
+    date: "2026-12-03",
+    user: [
+      "The dashboard market feed no longer reconnects on every status refresh, and healthy sanitized feed status no longer appears disconnected.",
+    ],
+    admin: [
+      "The market-feed warning now recognizes sanitized publisher health and still flags explicit token errors.",
+    ],
+  },
+  {
+    version: "25.32",
+    date: "2026-12-03",
+    user: [
+      "The dashboard no longer closes and reconnects its market spot feed every time status refreshes.",
+    ],
+    admin: [],
+  },
+  {
+    version: "25.31",
+    date: "2026-12-02",
+    user: [
+      "OI dashboard polling now uses a separate Kite client from Kill Switch and Auto RM requests.",
+    ],
+    admin: [
+      "Admin Order Execution uses an isolated Kite client for publisher credentials.",
+    ],
+  },
+  {
+    version: "25.30",
+    date: "2026-12-02",
+    user: [
+      "OI Change controls now wrap in narrow panels, and its loading countdown no longer refreshes the whole dashboard every second. The Error Log dialog stays compact while loading or unavailable.",
+    ],
+    admin: [],
+  },
+  {
     version: "25.29",
     date: "2026-12-02",
     user: [

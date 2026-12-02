@@ -36,6 +36,8 @@ The OI Change toolbar keeps the heading prominent and the Show OI switch in a
 compact outlined control. Call OI and Put OI changes stay on separate rows at
 all widths, with stronger label contrast and compact percentages to avoid
 crowding. Its title mark matches the shared 20px page-title mark used elsewhere.
+The history-warming countdown updates in its own component so its one-second
+clock does not re-render the full dashboard and live chart.
 Timeframe choices use compact minute labels in a three-column grid on phones
 and full “Last N Min” labels on desktop; hour labels stay unchanged and the
 two-hour option remains hidden on phones. On narrower desktop panels, pills
@@ -43,6 +45,9 @@ wrap with consistent spacing instead of compressing their labels; hover styling
 does not lift pills into the chart above.
 The Open Interest chart uses the same Admin-configured ATM distance-guide
 toggle and interval as OI Change.
+The OI Change toolbar wraps inside narrow dashboard panels rather than
+shrinking or clipping its controls. The Error Log dialog keeps its loading,
+empty, and unavailable states compact, expanding the list area when rows exist.
 
 The public sidebar note loads immediately and independently of the auth-state
 lookup. A missing note is shown as empty, while a failed read is shown as an
@@ -470,7 +475,12 @@ Frontend: `yarn build` (CRA). ESLint is present; do not mass-reformat unrelated 
 
 ## Debugging
 
-- Tracker not polling: `/api/status` mode `offline` vs `kite`; market hours; token expiry.
+- Tracker not polling or data stale: inspect `/api/status` mode, market hours,
+  token/error state, `last_successful_poll_at`, and metrics. `pending_snapshot_writes`
+  points to Mongo persistence trouble; `snapshot_fetches_in_flight` plus
+  `poll_timeouts` points to a slow/unresponsive Kite request. `successful_snapshots`
+  counts durable Mongo commits, not just successful quote responses. OI Change
+  GETs are read-only and do not trigger Kite requests.
 - Empty chain: instruments dump name/segment mismatch (`universe.kite_name` + `segment`).
 - Guest book empty: they must Connect Zerodha; publisher token is not used.
 

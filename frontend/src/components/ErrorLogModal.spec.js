@@ -140,6 +140,8 @@ describe("ErrorLogModal loading state", () => {
     expect(container.textContent).toContain("Database unavailable");
     expect(container.textContent).not.toContain("No stored errors yet");
     expect(container.textContent).toContain("Error entries are unavailable. Use Refresh to try again.");
+    expect(container.querySelector('[data-testid="error-log-modal"]').className).toContain("h-auto");
+    expect(container.querySelector('[data-testid="error-log-scroll"]').className).toContain("h-32");
   });
 
   it("keeps the Hide sources menu aligned inside the phone-width modal", async () => {
@@ -193,6 +195,7 @@ describe("ErrorLogModal loading state", () => {
       .toContain("0 records");
     expect(container.querySelector('[data-testid="error-log-error"]')).toBeNull();
     expect(container.querySelector('[data-testid="error-flush"]').disabled).toBe(false);
+    expect(container.querySelector('[data-testid="error-log-modal"]').className).toContain("h-auto");
   });
 
   it("explains when the server cannot be reached", async () => {

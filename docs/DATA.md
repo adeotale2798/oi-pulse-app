@@ -80,10 +80,13 @@ compaction and deletion.
 
 Retention: OI / straddle samples default to **96 hours** so Friday’s session survives the weekend and Monday pre-open (`SNAPSHOT_RETENTION_HOURS` / `STRADDLE_RETENTION_HOURS`). Prune also floors at the previous trading day’s open. Weekend / holiday / pre-open APIs resolve `session_anchor_date` (last trading day) for history, straddle, and banners. After configured market close, OI polling stops; **GIFT Nifty** continues on its own schedule.
 
-Publisher OI quote reads use the publisher Kite client directly and do not enter
-Order Execution's request queue or cooldown. Order Execution REST requests keep
-their own per-API-key pacing and bounded 429 cooldown; those waits do not delay
-publisher OI polling.
+Publisher OI quote reads use the publisher Kite client directly. Admin Order
+Execution creates a separate Kite client from the validated account credentials;
+its REST requests do not share the publisher client's session, request queue, or
+cooldown. Order Execution keeps its own per-API-key pacing and bounded 429
+cooldown, so those waits do not delay publisher OI polling.
+For Admin, both clients still use the same Kite API credentials, so Kite's
+provider-side API-key rate limits remain shared.
 
 Member journal entries, billing records, and audit events currently have no
 automatic expiry. A subscription lapse, refund, cancellation, or admin
@@ -158,8 +161,34 @@ Kite Connect ──► OITracker (asyncio poll) ──► oi_snapshots
 
 1. **Poll** — While the market is in session (regular hours or Muhurat / special session, or `FORCE_ALWAYS_POLL`), tracker fetches option chain for each **enabled** index and selected expiry. Kite Connect does not expose a holiday/session-open endpoint; hours come from the NSE calendar plus a live quote last_trade_time check.
 2. **Normalize** — Snapshot includes spot, ATM, PCR, per-strike CE/PE OI, VIX when available, `timestamp` / `created_at`. The quote window includes at least 25 listed strikes above and below ATM so the dashboard's ±20/±25 filters have the requested data; a chain with fewer listed strikes naturally returns fewer rows.
-3. **Upsert** — Written to `oi_snapshots` with uniqueness on `(index, expiry, timestamp)`.
-4. **On demand** — Boot fetches OI for the **open index** only; other chips load when selected. FII/DII and impact fetch when that tile is opened. The Header and Positions page share one `/positions` poll during the cash session; Admin config controls its interval (1–3600 seconds, default 2). The interval is measured between request starts, not added after each response; in-flight requests are never duplicated. Index management **Search/Sync** loads the Kite name list — login and `/expiries` do not dump `kite.instruments()`. Auth 520/timeout does not sign you out.
+3. **Commit** — Written idempotently to `oi_snapshots` with uniqueness on `(index, expiry, timestamp)`. The tracker updates its hot cache and successful-poll heartbeat only after the upsert succeeds.
+4. **Consumers** — OI Change, Open Interest, history, and feature-derived data read this stream. OI page reads do not request another full-chain Kite quote. Market Memory, OI-backed Straddle samples, alert evaluation, retention pruning, and Telegram work are scheduled downstream so they cannot block the next OI capture.
+5. **On demand** — Boot fetches OI for the **open index** only; other chips load when selected. FII/DII and impact fetch when that tile is opened. The Header and Positions page share one `/positions` poll during the cash session; Admin config controls its interval (1–3600 seconds, default 2). The interval is measured between request starts, not added after each response; in-flight requests are never duplicated. Index management **Search/Sync** loads the Kite name list — login and `/expiries` do not dump `kite.instruments()`. Auth 520/timeout does not sign you out.
+
+### OI write and freshness guarantees
+
+The tracker serializes poll triggers and keeps one in-flight Kite snapshot request
+per index. A client timeout does not cancel the underlying blocking request, so
+the tracker retains and reuses that request instead of issuing duplicates. A
+successful Kite response whose Mongo upsert fails is held as one pending
+snapshot per index and retried before fetching newer data for that index. Until
+the write succeeds, the hot cache and successful-poll timestamp are not advanced;
+the existing stored timestamp remains the source of truth for stale UI states.
+
+The Straddle premium sampler also has an existing lightweight ATM quote path
+for its separate premium history and tick/WebSocket feed. It shares the
+publisher Kite client and provider-side rate limits, but does not write
+`oi_snapshots` or update the OI cache; the Straddle payoff endpoint uses only a
+committed OI snapshot.
+
+Pending write retries are in process memory, not a durable write-ahead log. A
+host/process restart during a Mongo outage can lose a fetched-but-uncommitted
+snapshot. Kite/network outages, provider rate limits, Mongo unavailability, and
+host downtime can also create gaps. The REST quote cadence samples the market;
+it cannot capture every exchange change between calls. Do not claim an absolute
+zero-gap guarantee or fill gaps with synthetic/interpolated OI. Status metrics
+include pending writes, in-flight fetches, persistence retries, and coalesced
+poll triggers so operators can distinguish a stale feed from a healthy one.
    Dashboard info-tile dropdowns are mutually exclusive within each responsive row: opening Holiday, FII/DII, Events, or Index Impact closes the previously opened tile.
    Settings reads omit retired dashboard page and underlying IDs from page ticks, enabled/alert/straddle index lists, weekday defaults, and lot-size maps. Writes drop retired IDs when valid selections remain, but reject selection lists that contain no current required pages or indices.
    Admin configuration has separate saves for shared desk settings and browser-local signal thresholds. Each action reports its own changed-setting count and successful timestamp; a failed save stays visible inline without clearing either form. The save bar remains in view while configuration content scrolls, and the phone layout stacks full-width save controls below the form. Lot sizes can be saved to the browser independently and are also included with a desk save to keep the shared lot-size configuration synchronized.

@@ -46,6 +46,13 @@ confuse Auto RM with CAS Auto Trade.
   administrator approval for that exact behavior, do not change Positions, OI,
   OI Change, Open Interest, strike/expiry math, Straddle, snapshot
   freshness/order, broker-book mapping, or polling semantics.
+- [ ] Preserve the publisher OI critical path: `OITracker` is the only owner of
+  full-chain publisher Kite snapshot calls; persist before updating the hot
+  cache or successful-poll heartbeat; keep OI read routes and feature-specific
+  work off the capture path. The existing Straddle premium sampler is a
+  separate lightweight ATM quote path and must not write OI snapshots or
+  update the OI cache. Test overlapping triggers, timeout, Mongo-write
+  failure/retry, and consumer cache-miss behavior when touching this path.
 - [ ] Keep CAS out of scope under the frozen-scope rule above; do not inspect,
   test, audit, or modify its retained implementation.
 - [ ] Preserve existing route paths, response keys, auth ownership, test ids,
