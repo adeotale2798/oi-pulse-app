@@ -20,7 +20,7 @@ import logging
 import os
 from collections import Counter
 from datetime import datetime, timezone, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Dict, List, Optional, Tuple
 
 from oi_service import INDEX_CONFIG, KiteService
 from universe import DESK_IDS
@@ -48,6 +48,12 @@ from market_hours import (
     is_market_open,
 )
 import notifier
+
+OI_SNAPSHOT_FETCH_TIMEOUT_SECONDS = 15.0
+OI_SNAPSHOT_PERSIST_TIMEOUT_SECONDS = 5.0
+OI_SNAPSHOT_MAX_CONCURRENT_FETCHES = 2
+
+
 class JsonLogFormatter(logging.Formatter):
     """Structured JSON logger for OI tracker events."""
 
@@ -326,6 +332,19 @@ class OITracker:
         self.mode = "offline"  # 'kite' or 'offline'
         self.running = False
         self._task: Optional[asyncio.Task] = None
+        self._poll_lock = asyncio.Lock()
+        self._poll_requested = False
+        self._snapshots_must_start_after: Optional[datetime] = None
+        self._snapshot_fetch_tasks: Dict[
+            str, Tuple[Any, Optional[str], datetime, asyncio.Task]
+        ] = {}
+        self._pending_snapshot_writes: Dict[str, Dict[str, Any]] = {}
+        self._snapshot_followup_pending: Dict[str, Dict[str, Any]] = {}
+        self._snapshot_followup_tasks: Dict[str, asyncio.Task] = {}
+        self._snapshot_followup_semaphore = asyncio.Semaphore(2)
+        self._background_tasks = set()
+        self._retention_prune_task: Optional[asyncio.Task] = None
+        self._heartbeat_task: Optional[asyncio.Task] = None
         self.last_error: Optional[str] = None
         self.kite_user_id: Optional[str] = None
         self.kite_maintenance: Optional[Dict[str, Any]] = None
@@ -352,11 +371,10 @@ class OITracker:
             "straddle_store_errors": 0,
             "alert_eval_errors": 0,
             "successful_snapshots": 0,
-            "single_flight_refreshes": 0,
+            "snapshot_persistence_retries": 0,
+            "poll_cycle_skips": 0,
+            "snapshot_followup_coalesced": 0,
         })
-        # Per-index single-flight refresh locks so /change never stampedes Kite.
-        self._refresh_locks: Dict[str, asyncio.Lock] = {i: asyncio.Lock() for i in INDICES}
-        self._refresh_tasks: Dict[str, Optional[asyncio.Task]] = {i: None for i in INDICES}
         # Track which IST trading date we already purged prior-day alerts for.
         self._alerts_purged_for: Optional[str] = None
         self._fno_preload_task: Optional[asyncio.Task] = None
@@ -368,9 +386,6 @@ class OITracker:
             if not idx:
                 continue
             self.selected_expiry.setdefault(idx, None)
-            if idx not in self._refresh_locks:
-                self._refresh_locks[idx] = asyncio.Lock()
-            self._refresh_tasks.setdefault(idx, None)
 
     async def load_settings(self):
         try:
@@ -664,14 +679,17 @@ class OITracker:
         created_at = datetime.now(timezone.utc).isoformat()
         set_doc = {k: v for k, v in doc.items() if k != "created_at"}
         try:
-            await self.db.oi_snapshots.update_one(
-                {
-                    "index": doc.get("index"),
-                    "timestamp": doc.get("timestamp"),
-                    "expiry": doc.get("expiry"),
-                },
-                {"$set": set_doc, "$setOnInsert": {"created_at": created_at}},
-                upsert=True,
+            await asyncio.wait_for(
+                self.db.oi_snapshots.update_one(
+                    {
+                        "index": doc.get("index"),
+                        "timestamp": doc.get("timestamp"),
+                        "expiry": doc.get("expiry"),
+                    },
+                    {"$set": set_doc, "$setOnInsert": {"created_at": created_at}},
+                    upsert=True,
+                ),
+                timeout=OI_SNAPSHOT_PERSIST_TIMEOUT_SECONDS,
             )
         except Exception as e:
             self.metrics["snapshot_upsert_errors"] += 1
@@ -739,52 +757,6 @@ class OITracker:
             return True
         enabled = self.settings.get("enabled_indices") or []
         return any_index_in_session(enabled, configs=INDEX_CONFIG)
-
-    def request_background_refresh(self, index_name: str, expiry: Optional[str] = None) -> None:
-        """Kick a single-flight background Kite refresh without blocking callers.
-
-        Used by /change when the in-memory cache is stale. Only one refresh runs
-        per index at a time; additional callers reuse the same task.
-        """
-        idx = index_name.upper()
-        if idx not in INDEX_CONFIG:
-            return
-        if self.mode != "kite" or not self.kite_service:
-            return
-        if not getattr(self.kite_service, "_loaded", False):
-            self.schedule_instruments_fresh()
-            return
-        if not (self.oi_session_open()):
-            return
-        if not index_in_session(idx, cfg=INDEX_CONFIG.get(idx)):
-            return
-        existing = self._refresh_tasks.get(idx)
-        if existing and not existing.done():
-            return
-
-        async def _do_refresh():
-            async with self._refresh_locks[idx]:
-                age = self.snapshot_age_seconds(self.last_snapshot.get(idx))
-                if age is not None and age <= 15:
-                    return
-                exp = expiry if expiry is not None else self.selected_expiry.get(idx)
-                try:
-                    self.metrics["single_flight_refreshes"] += 1
-                    snap = await asyncio.wait_for(
-                        asyncio.to_thread(self.kite_service.get_snapshot, idx, exp),
-                        timeout=10.0,
-                    )
-                    if snap:
-                        snap["mode"] = self.mode
-                        self.last_snapshot[idx] = snap
-                        try:
-                            await self.persist_snapshot(snap, index_name=idx)
-                        except Exception:
-                            pass
-                except Exception as e:
-                    logger.warning("[request_background_refresh] %s failed: %s", idx, e)
-
-        self._refresh_tasks[idx] = asyncio.create_task(_do_refresh())
 
     async def load_credentials(self):
         """Load saved kite credentials from DB and initialize KiteService if present.
@@ -1217,15 +1189,15 @@ class OITracker:
                 await self.sync_poll_intervals_from_db()
                 poll_interval_seconds = self.effective_oi_poll_seconds()
                 await self._refresh_quote_session_flag()
-                await self._maybe_eod_telegram()
+                self._schedule_background(self._maybe_eod_telegram(), "daily OI digest")
                 if self.oi_session_open():
                     if not was_open:
                         logger.info("Market OPEN — starting continuous OI / straddle polling (browser-independent).")
-                        await notifier.alert_market_open()
-                        try:
-                            await self._purge_prior_session_alerts()
-                        except Exception as e:
-                            logger.warning("purge prior-session alerts failed: %s", e)
+                        self._schedule_background(notifier.alert_market_open(), "market-open notification")
+                        self._schedule_background(
+                            self._purge_prior_session_alerts(),
+                            "prior-session alert purge",
+                        )
                         was_open = True
                     cycle_started = asyncio.get_running_loop().time()
                     await self._poll_once()
@@ -1237,7 +1209,7 @@ class OITracker:
                 else:
                     if was_open:
                         logger.info("Market CLOSED — pausing polling.")
-                        await notifier.alert_market_close()
+                        self._schedule_background(notifier.alert_market_close(), "market-close notification")
                         was_open = False
                     # opportunistic pre-market check: warn if kite creds seem stale
                     await self._premarket_check()
@@ -1247,8 +1219,21 @@ class OITracker:
             except Exception as e:
                 logger.exception("loop error: %s", e)
                 self.last_error = str(e)
-                await notifier.alert_tracker_error(str(e))
+                self._schedule_background(notifier.alert_tracker_error(str(e)), "tracker-error notification")
                 await asyncio.sleep(self.effective_oi_poll_seconds())
+
+    def _schedule_background(self, awaitable: Awaitable[Any], label: str) -> None:
+        async def _run():
+            try:
+                await awaitable
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("OI tracker background task failed (%s)", label, exc_info=True)
+
+        task = asyncio.create_task(_run())
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
 
     async def _maybe_eod_telegram(self):
         """One session wrap at 15:15 IST: OI recap + next-session calendar. Never the book."""
@@ -1325,189 +1310,410 @@ class OITracker:
         except Exception as e:
             logger.warning(f"premarket_check error: {e}")
 
-    async def _poll_once(self):
-        """
-        Concurrently fetch snapshots for enabled indices with a per-index timeout.
-        This prevents a slow or stuck fetch for one index from serializing the whole
-        poll cycle. Results are then processed (cache, upsert, retention, straddle,
-        alerts) sequentially for simplicity and safety.
-        """
-        self.metrics["poll_cycles"] += 1
+    @staticmethod
+    def _consume_snapshot_fetch_exception(task: asyncio.Task) -> None:
+        if not task.cancelled():
+            task.exception()
 
-        # If tracker is not configured for LIVE (kite) mode, do not attempt to
-        # poll Kite or use any demo/mock service. Instead, preserve existing
-        # DB-backed snapshots and return early so the system stays read-only.
-        if self.mode != "kite" or not self.kite_service:
-            logger.debug("[_poll_once] tracker offline: skipping live fetch cycle", extra={"metrics": dict(self.metrics)})
-            self.last_updated_at = datetime.now(timezone.utc).isoformat()
-            return
+    async def _fetch_snapshot_single_flight(
+        self,
+        service,
+        index_name: str,
+        expiry: Optional[str],
+        *,
+        not_before: Optional[datetime] = None,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[BaseException]]:
+        entry = self._snapshot_fetch_tasks.get(index_name)
+        task = None
+        requested_at = None
+
+        if entry:
+            old_service, old_expiry, old_started_at, old_task = entry
+            same_request = old_service is service and old_expiry == expiry
+            if old_task.done():
+                self._snapshot_fetch_tasks.pop(index_name, None)
+                if same_request and (not_before is None or old_started_at >= not_before):
+                    if not old_task.cancelled():
+                        try:
+                            return old_task.result(), None
+                        except Exception as exc:
+                            return None, exc
+            elif not same_request:
+                return None, RuntimeError(
+                    f"previous snapshot request still running for {index_name}"
+                )
+            elif not_before is not None and old_started_at < not_before:
+                return None, RuntimeError(
+                    f"snapshot request still running from before refresh for {index_name}"
+                )
+            else:
+                task = old_task
+                requested_at = old_started_at
+
+        if task is None:
+            requested_at = datetime.now(timezone.utc)
+            task = asyncio.create_task(
+                asyncio.to_thread(service.get_snapshot, index_name, expiry)
+            )
+            self._snapshot_fetch_tasks[index_name] = (
+                service,
+                expiry,
+                requested_at,
+                task,
+            )
+            task.add_done_callback(self._consume_snapshot_fetch_exception)
 
         try:
-            self.schedule_instruments_fresh()
-        except Exception as e:
-            logger.warning("schedule_instruments_fresh in poll: %s", e)
+            snapshot = await asyncio.wait_for(
+                asyncio.shield(task),
+                timeout=OI_SNAPSHOT_FETCH_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            return None, asyncio.TimeoutError()
+        except Exception as exc:
+            current = self._snapshot_fetch_tasks.get(index_name)
+            if current and current[3] is task:
+                self._snapshot_fetch_tasks.pop(index_name, None)
+            return None, exc
 
-        svc = self._get_service()
-        if not svc or not getattr(svc, "_loaded", False):
-            logger.info("[_poll_once] instruments dump not ready — serving cached snapshots this tick")
-            self.last_updated_at = datetime.now(timezone.utc).isoformat()
-            return
-        enabled = [i for i in self.settings.get("enabled_indices", INDICES) if i in INDEX_CONFIG]
+        current = self._snapshot_fetch_tasks.get(index_name)
+        if current and current[3] is task:
+            self._snapshot_fetch_tasks.pop(index_name, None)
+        if not_before is not None and requested_at < not_before:
+            return None, RuntimeError(
+                f"snapshot request started before refresh for {index_name}"
+            )
+        return snapshot, None
+
+    async def _commit_live_snapshot(
+        self,
+        index_name: str,
+        snapshot: Dict[str, Any],
+        *,
+        source: Optional[str] = None,
+    ) -> bool:
+        committed = dict(snapshot)
+        committed.setdefault("index", index_name)
+        committed["timestamp"] = committed.get("timestamp") or datetime.now(timezone.utc).isoformat()
+        committed["mode"] = self.mode
+        if source:
+            committed["source"] = source
+
         try:
-            from universe import without_paused_mcx
-            enabled = without_paused_mcx(enabled, INDEX_CONFIG)
+            await self.persist_snapshot(committed, index_name=index_name)
+        except Exception as exc:
+            self._pending_snapshot_writes[index_name] = committed
+            self.last_error = f"snapshot persistence failed for {index_name}: {type(exc).__name__}"
+            return False
+
+        self._pending_snapshot_writes.pop(index_name, None)
+        self.last_snapshot[index_name] = committed
+        self.metrics["successful_snapshots"] += 1
+        try:
+            timestamp = datetime.fromisoformat(
+                str(committed["timestamp"]).replace("Z", "+00:00")
+            )
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            if (
+                self._last_successful_poll_at is None
+                or timestamp > self._last_successful_poll_at
+            ):
+                self._last_successful_poll_at = timestamp.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            logger.warning("invalid OI snapshot timestamp for %s", index_name)
+        self._queue_snapshot_followups(index_name, committed)
+        return True
+
+    async def _retry_pending_snapshot(self, index_name: str) -> bool:
+        snapshot = self._pending_snapshot_writes.get(index_name)
+        if snapshot is None:
+            return True
+        self.metrics["snapshot_persistence_retries"] += 1
+        return await self._commit_live_snapshot(index_name, snapshot)
+
+    def _queue_snapshot_followups(self, index_name: str, snapshot: Dict[str, Any]) -> None:
+        if index_name in self._snapshot_followup_pending:
+            self.metrics["snapshot_followup_coalesced"] += 1
+        self._snapshot_followup_pending[index_name] = snapshot
+        task = self._snapshot_followup_tasks.get(index_name)
+        if task is not None and not task.done():
+            return
+        task = asyncio.create_task(self._drain_snapshot_followups(index_name))
+        self._snapshot_followup_tasks[index_name] = task
+        task.add_done_callback(
+            lambda completed, idx=index_name: self._finish_snapshot_followup(idx, completed)
+        )
+
+    def _finish_snapshot_followup(self, index_name: str, task: asyncio.Task) -> None:
+        if self._snapshot_followup_tasks.get(index_name) is task:
+            self._snapshot_followup_tasks.pop(index_name, None)
+        if index_name in self._snapshot_followup_pending:
+            self._queue_snapshot_followups(
+                index_name,
+                self._snapshot_followup_pending.pop(index_name),
+            )
+
+    async def _drain_snapshot_followups(self, index_name: str) -> None:
+        while index_name in self._snapshot_followup_pending:
+            snapshot = self._snapshot_followup_pending.pop(index_name)
+            async with self._snapshot_followup_semaphore:
+                await self._process_snapshot_followups(index_name, snapshot)
+
+    async def _process_snapshot_followups(
+        self,
+        index_name: str,
+        snapshot: Dict[str, Any],
+    ) -> None:
+        try:
+            import market_memory
+            await market_memory.capture(self.db, index_name, snapshot)
         except Exception:
-            pass
-        if not FORCE_ALWAYS_POLL:
-            enabled = [i for i in enabled if index_in_session(i, cfg=INDEX_CONFIG.get(i))]
-        if not enabled:
-            self.last_updated_at = datetime.now(timezone.utc).isoformat()
+            logger.debug(
+                "market memory capture %s failed",
+                index_name,
+                exc_info=True,
+                extra={"metrics": dict(self.metrics)},
+            )
+        try:
+            if index_name in straddle_tracking_indices(self.settings):
+                await self._store_straddle_sample(index_name, snapshot)
+        except Exception:
+            logger.debug(
+                "[_store_straddle_sample] %s failed",
+                index_name,
+                exc_info=True,
+                extra={"metrics": dict(self.metrics)},
+            )
+        try:
+            await self._evaluate_alerts(index_name, snapshot)
+        except Exception:
+            self.metrics["alert_eval_errors"] += 1
+            logger.debug(
+                "[_evaluate_alerts] %s failed",
+                index_name,
+                exc_info=True,
+                extra={"metrics": dict(self.metrics)},
+            )
+
+    async def _write_poll_heartbeat(self) -> None:
+        successful_at = self._last_successful_poll_at
+        if successful_at is None:
             return
-
-        # At most 2 snapshots at once. MCX on + 4 commodities otherwise floods Kite/CPU.
-        sem = asyncio.Semaphore(2)
-
-        async def _fetch_one(idx: str):
-            exp = self.selected_expiry.get(idx)
-            async with sem:
-                try:
-                    snap = await asyncio.wait_for(
-                        asyncio.to_thread(svc.get_snapshot, idx, exp),
-                        timeout=15.0,
-                    )
-                    return idx, snap, None
-                except asyncio.TimeoutError:
-                    return idx, None, "timeout"
-                except Exception as e:
-                    return idx, None, e
-
-        results = await asyncio.gather(*[_fetch_one(idx) for idx in enabled])
-
-        any_ok = False
-        for idx, snap, err in results:
-            if err == "timeout":
-                self.metrics["poll_timeouts"] += 1
-                logger.error(
-                    "[_poll_once] snapshot TIMEOUT for %s after 15s — skipping this tick.",
-                    idx,
-                    extra={"metrics": dict(self.metrics)},
-                )
-                self.last_error = f"snapshot timeout for {idx}"
-                continue
-            if err is not None:
-                self.metrics["snapshot_fetch_errors"] += 1
-                logger.error(
-                    "[_poll_once] snapshot failed for %s: %s",
-                    idx,
-                    f"{type(err).__name__}: {err}",
-                    extra={"metrics": dict(self.metrics)},
-                )
-                self.last_error = str(err)
-                try:
-                    from kite_maintenance import notice_from_error, merge_maintenance
-
-                    if notice_from_error(self.last_error):
-                        self.kite_maintenance = merge_maintenance(
-                            self.kite_maintenance, api_error=self.last_error
-                        )
-                except Exception:
-                    pass
-                continue
-
-            if not snap:
-                self.metrics["snapshot_missing_count"] += 1
-                logger.warning(
-                    "[_poll_once] get_snapshot(%s) returned None — see oi_service logs above for reason.",
-                    idx,
-                    extra={"metrics": dict(self.metrics)},
-                )
-                continue
-
-            any_ok = True
-            if isinstance(self.kite_maintenance, dict) and self.kite_maintenance.get("source") == "kite_api":
-                self.kite_maintenance = None
-            snap["mode"] = self.mode
-            self.last_snapshot[idx] = snap
-            self.metrics["successful_snapshots"] += 1
-
-            # store idempotently so the DB never accumulates duplicate rows for
-            # the same market tick if the same snapshot is re-served during a
-            # refresh or inline /change request.
-            try:
-                await self.persist_snapshot(snap, index_name=idx)
-            except Exception:
-                # The persist_snapshot helper already logs and updates metrics.
-                pass
-
-            # Market Memory derives compact events from this already-collected
-            # OI/Kite snapshot; it never opens a second market-data feed.
-            try:
-                import market_memory
-                await market_memory.capture(self.db, idx, snap)
-            except Exception as e:
-                logger.debug("market memory capture %s: %s", idx, e)
-
-            # Keep history warm for every enabled index so charts do not depend on being opened.
-            try:
-                if idx in straddle_tracking_indices(self.settings):
-                    await self._store_straddle_sample(idx, snap)
-            except Exception as e:
-                logger.debug(
-                    "[_poll_once] _store_straddle_sample failed: %s",
-                    e,
-                    exc_info=True,
-                    extra={"metrics": dict(self.metrics)},
-                )
-
-            # evaluate alerts
-            try:
-                await self._evaluate_alerts(idx, snap)
-            except Exception as e:
-                self.metrics["alert_eval_errors"] += 1
-                logger.debug(
-                    "[_poll_once] _evaluate_alerts failed: %s",
-                    e,
-                    exc_info=True,
-                    extra={"metrics": dict(self.metrics)},
-                )
-
-        if any_ok:
-            self._last_successful_poll_at = datetime.now(timezone.utc)
-            self.last_error = None
-            try:
-                await self.db.system_meta.update_one(
+        try:
+            await asyncio.wait_for(
+                self.db.system_meta.update_one(
                     {"_id": "oi_poll_heartbeat"},
                     {
                         "$set": {
-                            "last_successful_poll_at": self._last_successful_poll_at.isoformat(),
+                            "last_successful_poll_at": successful_at.isoformat(),
                             "mode": self.mode,
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         }
                     },
                     upsert=True,
-                )
-            except Exception:
-                pass
+                ),
+                timeout=OI_SNAPSHOT_PERSIST_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("could not persist OI poll heartbeat", exc_info=True)
 
-        # Retention prune once per poll cycle (only runs while market is open).
-        # Floor: never wipe the previous trading session so weekends/holidays
-        # always retain Friday (or last session) for review.
+    def _schedule_poll_heartbeat(self) -> None:
+        if self._heartbeat_task is not None and not self._heartbeat_task.done():
+            return
+        self._heartbeat_task = asyncio.create_task(self._write_poll_heartbeat())
+
+    async def _prune_old_snapshots(self) -> None:
         try:
             from market_hours import previous_trading_day, session_window_utc, now_ist as _now_ist
             prev_start_utc, _ = session_window_utc(previous_trading_day(_now_ist()))
             hours_cutoff = datetime.now(timezone.utc) - timedelta(hours=SNAPSHOT_RETENTION_HOURS)
             cutoff_dt = min(hours_cutoff, prev_start_utc)
             await self.db.oi_snapshots.delete_many({"created_at": {"$lt": cutoff_dt.isoformat()}})
-        except Exception as e:
-            self.metrics["retention_prune_errors"] = self.metrics.get("retention_prune_errors", 0) + 1
-            logger.debug(
-                "[_poll_once] retention prune failed: %s",
-                e,
+        except Exception:
+            self.metrics["retention_prune_errors"] += 1
+            logger.warning(
+                "[_poll_once] retention prune failed",
                 exc_info=True,
                 extra={"metrics": dict(self.metrics)},
             )
 
+    def _schedule_snapshot_prune(self) -> None:
+        if self._retention_prune_task is None or self._retention_prune_task.done():
+            self._retention_prune_task = asyncio.create_task(self._prune_old_snapshots())
+
+    async def _poll_enabled_indices(
+        self,
+        enabled: List[str],
+        service,
+        *,
+        not_before: Optional[datetime] = None,
+        source: Optional[str] = None,
+    ) -> Tuple[List[str], List[Tuple[str, str]]]:
+        semaphore = asyncio.Semaphore(OI_SNAPSHOT_MAX_CONCURRENT_FETCHES)
+
+        async def _poll_index(index_name: str):
+            persisted = False
+            async with semaphore:
+                if index_name in self._pending_snapshot_writes:
+                    persisted = await self._retry_pending_snapshot(index_name)
+                    if not persisted:
+                        return index_name, persisted, "snapshot persistence retry failed"
+
+                snapshot, error = await self._fetch_snapshot_single_flight(
+                    service,
+                    index_name,
+                    self.selected_expiry.get(index_name),
+                    not_before=not_before,
+                )
+                if isinstance(error, asyncio.TimeoutError):
+                    self.metrics["poll_timeouts"] += 1
+                    logger.error(
+                        "[_poll_once] snapshot TIMEOUT for %s after %.0fs; retaining the in-flight request.",
+                        index_name,
+                        OI_SNAPSHOT_FETCH_TIMEOUT_SECONDS,
+                        extra={"metrics": dict(self.metrics)},
+                    )
+                    return index_name, persisted, f"snapshot timeout for {index_name}"
+                if error is not None:
+                    self.metrics["snapshot_fetch_errors"] += 1
+                    logger.error(
+                        "[_poll_once] snapshot failed for %s: %s",
+                        index_name,
+                        f"{type(error).__name__}: {error}",
+                        extra={"metrics": dict(self.metrics)},
+                    )
+                    return index_name, persisted, f"snapshot fetch failed for {index_name}"
+                if not snapshot:
+                    self.metrics["snapshot_missing_count"] += 1
+                    logger.warning(
+                        "[_poll_once] get_snapshot(%s) returned None — see oi_service logs above for reason.",
+                        index_name,
+                        extra={"metrics": dict(self.metrics)},
+                    )
+                    return index_name, persisted, f"snapshot missing for {index_name}"
+
+                if isinstance(self.kite_maintenance, dict) and self.kite_maintenance.get("source") == "kite_api":
+                    self.kite_maintenance = None
+                committed = await self._commit_live_snapshot(
+                    index_name,
+                    snapshot,
+                    source=source,
+                )
+                return index_name, persisted or committed, (
+                    None if committed else f"snapshot persistence failed for {index_name}"
+                )
+
+        results = await asyncio.gather(*(_poll_index(idx) for idx in enabled))
+        persisted_indices = []
+        errors = []
+        for index_name, persisted, error in results:
+            if persisted:
+                persisted_indices.append(index_name)
+            if error:
+                errors.append((index_name, error))
+
+        if persisted_indices:
+            self._schedule_poll_heartbeat()
+        if errors:
+            self.last_error = errors[-1][1]
+            try:
+                from kite_maintenance import notice_from_error, merge_maintenance
+                if notice_from_error(self.last_error):
+                    self.kite_maintenance = merge_maintenance(
+                        self.kite_maintenance,
+                        api_error=self.last_error,
+                    )
+            except Exception:
+                logger.debug("could not update Kite maintenance status", exc_info=True)
+        elif persisted_indices:
+            self.last_error = None
+        return persisted_indices, errors
+
+    async def _poll_once(self):
+        if self._poll_lock.locked():
+            self.metrics["poll_cycle_skips"] += 1
+            self._poll_requested = True
+            logger.debug("OI poll trigger coalesced with an in-flight poll cycle")
+            return
+        async with self._poll_lock:
+            await self._run_poll_cycle()
+            if self._poll_requested:
+                self._poll_requested = False
+                await self._run_poll_cycle()
+
+    async def _run_poll_cycle(self):
+        """Fetch and durably commit OI before scheduling non-critical consumers."""
+        self.metrics["poll_cycles"] += 1
+        if self.mode != "kite" or not self.kite_service:
+            logger.debug(
+                "[_poll_once] tracker offline: skipping live fetch cycle",
+                extra={"metrics": dict(self.metrics)},
+            )
+            self.last_updated_at = datetime.now(timezone.utc).isoformat()
+            return
+
+        try:
+            self.schedule_instruments_fresh()
+        except Exception as exc:
+            logger.warning("schedule_instruments_fresh in poll: %s", exc)
+
+        service = self._get_service()
+        if not service or not getattr(service, "_loaded", False):
+            logger.info("[_poll_once] instruments dump not ready — serving cached snapshots this tick")
+            self.last_updated_at = datetime.now(timezone.utc).isoformat()
+            return
+        enabled = [
+            index_name
+            for index_name in self.settings.get("enabled_indices", INDICES)
+            if index_name in INDEX_CONFIG
+        ]
+        try:
+            from universe import without_paused_mcx
+            enabled = without_paused_mcx(enabled, INDEX_CONFIG)
+        except Exception:
+            logger.debug("could not filter paused MCX indices", exc_info=True)
+        if not FORCE_ALWAYS_POLL:
+            enabled = [
+                index_name
+                for index_name in enabled
+                if index_in_session(index_name, cfg=INDEX_CONFIG.get(index_name))
+            ]
+        if enabled:
+            await self._poll_enabled_indices(
+                enabled,
+                service,
+                not_before=self._snapshots_must_start_after,
+            )
         self.last_updated_at = datetime.now(timezone.utc).isoformat()
+        self._schedule_snapshot_prune()
+
+    async def fresh_pull_snapshots(
+        self,
+        enabled: List[str],
+    ) -> Tuple[int, List[str], List[Tuple[str, str]]]:
+        """Explicit Admin reset, serialized with the sole publisher OI poller."""
+        async with self._poll_lock:
+            started_at = datetime.now(timezone.utc)
+            deleted = await self.db.oi_snapshots.delete_many({})
+            self._snapshots_must_start_after = started_at
+            self.last_snapshot.clear()
+            self._pending_snapshot_writes.clear()
+            self._last_successful_poll_at = None
+            self.last_error = None
+            service = self._get_service() if self.mode == "kite" else None
+            if service:
+                pulled, errors = await self._poll_enabled_indices(
+                    enabled,
+                    service,
+                    not_before=started_at,
+                    source="live",
+                )
+            else:
+                pulled, errors = [], []
+            self._poll_requested = False
+            self.last_updated_at = datetime.now(timezone.utc).isoformat()
+            return deleted.deleted_count, pulled, errors
 
     async def _store_straddle_sample(self, index_name: str, snap: Dict[str, Any]):
         try:
@@ -1829,5 +2035,12 @@ class OITracker:
                 "straddle_store_errors": int(self.metrics.get("straddle_store_errors", 0)),
                 "alert_eval_errors": int(self.metrics.get("alert_eval_errors", 0)),
                 "successful_snapshots": int(self.metrics.get("successful_snapshots", 0)),
+                "snapshot_persistence_retries": int(self.metrics.get("snapshot_persistence_retries", 0)),
+                "pending_snapshot_writes": len(self._pending_snapshot_writes),
+                "snapshot_fetches_in_flight": sum(
+                    1 for entry in self._snapshot_fetch_tasks.values() if not entry[3].done()
+                ),
+                "poll_cycle_skips": int(self.metrics.get("poll_cycle_skips", 0)),
+                "snapshot_followup_coalesced": int(self.metrics.get("snapshot_followup_coalesced", 0)),
             },
         }

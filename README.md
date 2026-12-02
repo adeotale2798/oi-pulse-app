@@ -11,7 +11,7 @@ See [`STACK.md`](STACK.md) for the full dependency, integration, and tooling inv
 
 ## What it does
 
-The publisher's broker session polls the option chain on a cadence you set (15 / 30 / 60s). Every tick is stored in Mongo. The desk then shows:
+The publisher's broker session polls the option chain on the configured cadence (15 / 30 / 60s). Snapshots are marked fresh only after Mongo confirms the idempotent write; a failed write is retained for retry while the process remains up, and the dashboard keeps the last committed timestamp visible. Kite, network, MongoDB, or host outages can still create gaps, and REST polling cannot capture every market change between calls. The desk then shows:
 
 | Surface | Why it is there |
 |---------|-----------------|

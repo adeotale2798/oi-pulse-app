@@ -158,9 +158,43 @@ Razorpay webhook signatures, not browser redirects, change paid entitlements.
 
 ## Data flow (OI)
 
-1. Tracker, if NSE session open (or `FORCE_ALWAYS_POLL`), calls `KiteService.get_snapshot` per enabled desk id.
-2. Quote index (`NSE:NIFTY 50` etc.), round ATM by `step`, quote CE/PE tokens, store `oi` per strike. Publisher OI calls use the publisher Kite client directly; they do not wait on Order Execution's request queue or cooldown.
-3. Frontend polls change windows; does not call Kite.
+1. The tracker, if an enabled underlying is in session (or `FORCE_ALWAYS_POLL`), calls `KiteService.get_snapshot` on the configured OI cadence.
+2. The snapshot is upserted to Mongo before it updates the in-memory current snapshot or successful-poll heartbeat.
+3. API routes read that stored/current snapshot stream; frontend traffic does not initiate a publisher Kite request.
+
+### Publisher OI critical path
+
+`OITracker` is the sole owner of publisher OI quote acquisition. The scheduled
+loop, watchdog, credential refresh, and explicit Admin Fresh Pull all serialize
+through its poll lock and shared per-index fetch path. A timed-out blocking Kite
+request remains registered until it finishes; later cycles reuse or wait for
+that request rather than launching overlapping requests for the same index.
+
+After a successful Kite response, Mongo upsert is the commit boundary. Only a
+committed snapshot updates `last_snapshot`, `successful_snapshots`, and
+`last_successful_poll_at`. If Mongo rejects a write, the snapshot stays pending
+in process memory and is retried before another request for that index; the
+poller does not show the failed write as fresh. A process restart while Mongo
+is unavailable can still lose that in-memory pending snapshot.
+
+Market Memory, OI-backed Straddle samples, alert evaluation, retention pruning,
+Telegram notifications, and OI Change page reads are downstream of the
+committed OI stream. They run outside the capture critical path and cannot hold
+up the next Kite poll. The existing Straddle premium sampler and its tick /
+WebSocket fallbacks make separate lightweight ATM quote requests through the
+publisher client; they do not write OI snapshots or update the OI cache, but
+they share provider-side rate limits. The Straddle payoff route reads committed
+OI only. New OI consumers must read `oi_snapshots` or derived state and must
+not add full-chain publisher quote calls, extra poll loops, or blocking awaits
+to the capture path.
+Order Execution uses its own Kite client; provider-side rate limits can still
+be shared because both clients use the same credentials.
+
+This design prevents application-managed overlap and false freshness; it cannot
+guarantee a snapshot when Kite, the network, MongoDB, or the host is unavailable,
+nor capture every market change between REST polls. During those failures the
+system must retain the last committed data and expose its real timestamp/error,
+not fabricate or silently advance freshness.
 
 ## External integrations
 

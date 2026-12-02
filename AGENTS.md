@@ -1,6 +1,6 @@
 # StrikLenz — notes for humans and AI
 
-**Current version: V25.29** (`VERSION` at repo root).
+**Current version: V25.35** (`VERSION` at repo root).
 
 This is an Indian-market **open interest desk** branded **StrikLenz** (display name: repo-root `APP_NAME`). Indices: NIFTY, SENSEX, BANKNIFTY. FastAPI + MongoDB + React, live data from **Zerodha Kite Connect**.
 
@@ -23,6 +23,15 @@ Read first:
 Rules of the product:
 
 - Publisher Kite token owns **OI / charts**. Guest books use **their own** Kite login.
+- Publisher OI is a protected critical path: `OITracker` owns publisher OI
+  snapshot requests and persists snapshots before publishing them as fresh.
+  OI/read features must consume the stored snapshot stream only; they must not
+  launch full-chain Kite requests, block the poll loop, or mark a failed write
+  successful. The existing Straddle premium sampler uses separate lightweight
+  ATM quotes through the publisher client; it must not write OI snapshots or
+  update the OI cache, and it still shares provider-side rate limits.
+  Provider, network, database, or process outages can still cause gaps; show
+  stale/error state rather than claiming data is complete.
 - Admin daily P&L journal is **admin-only**; Pro also has a separate private member journal.
 - Admin configuration → **Public / Admin dashboard pages**: two ticks per page (guests vs admin desk).
 - Ranked sell candidates and conditional sell-side guidance are Admin-only; never expose them to guests or paid members. Keep shared alerts and customer Desk AI market-only.

@@ -91,6 +91,44 @@ def test_straddle_tick_preserves_timestamp_of_fresh_oi_fallback(monkeypatch):
     assert result["ts"] == timestamp
 
 
+def test_straddle_payoff_uses_committed_snapshot_without_kite_fallback(monkeypatch):
+    timestamp = datetime.now(timezone.utc).isoformat()
+    snapshot = _snapshot(timestamp)
+
+    class SnapshotCollection:
+        async def find_one(self, query, **_kwargs):
+            assert query == {"index": "NIFTY", "expiry": "2026-10-29"}
+            return snapshot
+
+    class KiteService:
+        _loaded = True
+
+        def get_atm_straddle_quote(self, *_args):
+            raise AssertionError("payoff reads must not request a publisher quote")
+
+        def get_snapshot(self, *_args):
+            raise AssertionError("payoff reads must not fetch an OI chain")
+
+    tracker = _tracker(None)
+    tracker.selected_expiry = {"NIFTY": "2026-10-29"}
+    tracker._get_service = lambda: KiteService()
+    monkeypatch.setattr(server, "tracker", tracker)
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(oi_snapshots=SnapshotCollection()),
+    )
+
+    result = asyncio.run(
+        server.get_straddle("NIFTY", None, "long", 1, None, 81, "admin")
+    )
+
+    assert result["premium"] == 85
+    assert result["atm"] == 25000
+    assert len(result["series"]) == 81
+    assert tracker.last_snapshot == {}
+
+
 def test_tracker_does_not_store_the_same_fallback_snapshot_repeatedly():
     class StraddleCollection:
         def __init__(self):

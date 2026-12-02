@@ -128,6 +128,9 @@ of browser connectivity.
   state, event history and protection mappings remain attached to their account.
 - Every account uses only its own resolved Kite session; publisher credentials
   must never be used as a fallback for a member.
+- Admin Order Execution creates a separate Kite client from the validated
+  publisher account credentials. It must not reuse the client used by publisher
+  OI polling; this isolates client/session state while preserving account checks.
 - By default new accounts start disabled and in monitor-only mode. Paper execution is
   explicit; live actions require a separate server-side allow setting and an
   explicit account confirmation. Tests use fake broker objects and never call

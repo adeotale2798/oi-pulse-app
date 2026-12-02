@@ -261,7 +261,7 @@ turns it back on.
 | GET | `/settings` / POST `/settings` | Admin desk settings (enabled indices, weekday dashboard defaults, lot sizes, suggestion visibility, alert windows, market close, trade-cycle persistence, OI Change ATM distance-guide visibility/interval, etc.) |
 | GET | `/public/login-preview/oi` | Public login preview: current NIFTY OI at a limited set of nearby strikes; no history. Returns `available: false` with an empty strike list when no snapshot exists; storage failures remain 503. |
 | GET | `/oi/{index}` | Latest snapshot (desk user; page visibility and plan entitlement enforced) |
-| GET | `/oi/{index}/change` | Current vs N-minutes-ago + multi-window deltas (desk user; page visibility and plan entitlement enforced). If the current chain is available but its history lookup fails, `history_error` is `true`; no change is inferred from missing history. |
+| GET | `/oi/{index}/change` | Current vs N-minutes-ago + multi-window deltas (desk user; page visibility and plan entitlement enforced). Read-only: it does not request Kite data. If the current chain is available but its history lookup fails, `history_error` is `true`; no change is inferred from missing history. |
 | GET | `/history/{index}` | Snapshot timeline for Replay (desk user; page visibility and plan entitlement enforced) |
 | GET | `/expiries/{index}` / POST | Expiry list + selection (GET requires desk access; POST is Admin-only) |
 | GET | `/alerts` | Authenticated admin or approved guest reversal alerts (session-scoped; prior days purged at new open); alert-store failures return 503 rather than an empty success |

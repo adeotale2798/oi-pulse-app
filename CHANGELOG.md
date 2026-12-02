@@ -1,5 +1,39 @@
 # Changelog
 
+## V25.35 — 2026-12-03
+
+Keep the Straddle payoff route on committed OI snapshots so a page request
+cannot bypass the tracker or publish an unpersisted full-chain snapshot.
+
+## V25.34 — 2026-12-03
+
+Serialize publisher OI polling and Fresh Pull, commit snapshots before marking
+them fresh, retry transient Mongo writes, and keep page reads and downstream
+features from blocking the capture path. Expose persistence/fetch health and
+document outage limits.
+
+## V25.33 — 2026-12-03
+
+Avoid cycling the Dashboard spot WebSocket on status refresh, and recognize
+sanitized publisher-feed health so admin-session fallbacks do not show a false
+Kite credential disconnect.
+
+## V25.32 — 2026-12-03
+
+Keep the Dashboard spot WebSocket stable across status refreshes instead of
+closing and reconnecting it whenever the status object updates.
+
+## V25.31 — 2026-12-02
+
+Give Admin Order Execution its own Kite client so Kill Switch and Auto RM
+requests do not share the publisher OI client's session or local request pacing.
+
+## V25.30 — 2026-12-02
+
+Prevent OI Change controls from clipping in narrow dashboard panels, keep its
+one-second history countdown from re-rendering the full dashboard, and keep the
+Error Log dialog compact while it is loading or unavailable.
+
 ## V25.29 — 2026-12-02
 
 Load the sidebar note immediately, and show a retryable error instead of

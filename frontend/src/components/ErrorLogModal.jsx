@@ -182,10 +182,14 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
     }
   };
 
+  const hasNoRows = rows.length === 0;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-[min(76vw,52rem)] w-[76vw] max-md:w-[calc(100vw-1rem)] max-md:max-w-none h-[min(88dvh,48rem)] max-h-[88dvh] overflow-hidden flex flex-col sm:rounded-lg"
+        className={`max-w-[min(76vw,52rem)] w-[76vw] max-md:w-[calc(100vw-1rem)] max-md:max-w-none ${
+          hasNoRows ? "h-auto max-h-[min(88dvh,30rem)]" : "h-[min(88dvh,48rem)] max-h-[88dvh]"
+        } overflow-hidden flex flex-col sm:rounded-lg`}
         data-testid="error-log-modal"
       >
         <DialogHeader>
@@ -280,7 +284,12 @@ export default function ErrorLogModal({ open, onOpenChange, initialSource = "" }
             Errors loaded, but the unread count could not be updated: {markSeenError}
           </p>
         ) : null}
-        <div className="min-h-0 flex-1 overflow-auto rounded-md border border-slate-100 text-[11px]" data-testid="error-log-scroll">
+        <div
+          className={`min-h-0 overflow-auto rounded-md border border-slate-100 text-[11px] ${
+            hasNoRows ? "h-32 shrink-0" : "flex-1"
+          }`}
+          data-testid="error-log-scroll"
+        >
           <table className="w-full min-w-[42rem] table-fixed">
             <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
               <tr>

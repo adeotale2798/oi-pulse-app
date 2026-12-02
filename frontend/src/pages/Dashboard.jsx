@@ -3,6 +3,7 @@ import Header from "@/components/Header";
 import Sidebar from "@/components/Sidebar";
 import OIChart from "@/components/OIChart";
 import OiChangeSummary, { OiChangeValues } from "@/components/OiChangeSummary";
+import HistoryWarmingBanner from "@/components/HistoryWarmingBanner";
 import TimeframePills from "@/components/TimeframePills";
 import AlertsPanel from "@/components/AlertsPanel";
 import SuggestionBox from "@/components/SuggestionBox";
@@ -914,7 +915,7 @@ export default function Dashboard({ demoMode = false }) {
       clearTimeout(t);
       try { conn?.stop(); } catch (_) { /* noop */ }
     };
-  }, [status, demoMode]);
+  }, [demoMode]);
 
   const tabOn = useCallback(
     (id) => {
@@ -1314,15 +1315,9 @@ export default function Dashboard({ demoMode = false }) {
   // can see the exact time remaining until a true N-min compare unlocks.
   const availableFetchedAtRef = useRef(Date.now());
   const oiReqGenRef = useRef(0);
-  const [warmingTick, setWarmingTick] = useState(Date.now());
   useEffect(() => {
     enabledIndicesRef.current = enabledIndices.length ? enabledIndices : INDICES;
   }, [enabledIndices]);
-  useEffect(() => {
-    if (historyReady) return undefined;
-    const id = setInterval(() => setWarmingTick(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [historyReady]);
 
   const applyOiPayload = useCallback((data, { pulse = true } = {}) => {
     if (!data?.current) return;
@@ -3153,34 +3148,15 @@ export default function Dashboard({ demoMode = false }) {
                   />
                   </div>
                 )}
-                {activeTab === "oi-change" && !historyReady && !historyReadError && (() => {
-                  // Live countdown: available minutes grows by (now - fetchedAt).
-                  const elapsedSinceFetchSec = Math.max(0, (warmingTick - availableFetchedAtRef.current) / 1000);
-                  const liveAvailMin = availableHistoryMin + elapsedSinceFetchSec / 60;
-                  const targetMin = resolveMinutes(timeframe);
-                  const remainingSec = Math.max(0, Math.round((targetMin - liveAvailMin) * 60));
-                  const mm = Math.floor(remainingSec / 60);
-                  const ss = remainingSec % 60;
-                  const clock = `${mm}:${String(ss).padStart(2, "0")}`;
-                  return (
-                    <div
-                      data-testid="history-warming-banner"
-                      className="rounded-md border border-slate-200 bg-slate-50 text-slate-600 dark:bg-slate-900/40 dark:text-slate-300 dark:border-slate-700 px-3 py-1.5 text-[11px] flex items-center gap-2 flex-wrap max-w-[min(72rem,100%)] mx-auto w-full"
-                    >
-                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
-                      {previous ? (
-                        <span>
-                          Showing last {liveAvailMin.toFixed(1)} min (warming to {timeframeLabel}).
-                          <span className="ml-1 opacity-80">Full compare in {clock}</span>
-                        </span>
-                      ) : (
-                        <span>
-                          Collecting snapshots for {timeframeLabel} · {liveAvailMin.toFixed(1)} min so far · unlocks in {clock}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })()}
+                {activeTab === "oi-change" && !historyReady && !historyReadError && (
+                  <HistoryWarmingBanner
+                    availableHistoryMin={availableHistoryMin}
+                    fetchedAt={availableFetchedAtRef.current}
+                    targetMinutes={resolveMinutes(timeframe)}
+                    timeframeLabel={timeframeLabel}
+                    hasPrevious={Boolean(previous)}
+                  />
+                )}
                 <div
                   className={`oi-panel oi-3d-stage oi-rise p-4 transition-[box-shadow,border-color,background-color] duration-200 ${
                     pulsePull && activeTab === "oi-change" ? "ring-2 ring-emerald-300 border-emerald-300" : ""
@@ -3205,9 +3181,9 @@ export default function Dashboard({ demoMode = false }) {
                 >
                   {(tabOn("oi-change")) && (
                     <TabsContent value="oi-change" className="mt-0">
-                      <div className="flex items-center justify-between mb-2 sm:mb-3 gap-x-1.5 md:gap-x-3 gap-y-2 flex-wrap md:flex-nowrap">
+                      <div className="flex items-center justify-between mb-2 sm:mb-3 gap-x-1.5 md:gap-x-3 gap-y-2 flex-wrap">
                       <div
-                        className="flex min-w-0 w-full flex-nowrap items-center gap-x-1.5 md:w-auto md:flex-wrap md:gap-x-3 md:gap-y-1.5"
+                        className="flex min-w-0 w-full flex-wrap items-center gap-x-2 gap-y-1 md:w-auto md:gap-x-3 md:gap-y-1.5"
                         data-testid="oi-change-mobile-toolbar"
                       >
                         <PageBrandTitle
