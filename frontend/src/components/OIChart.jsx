@@ -1,4 +1,4 @@
-import { useMemo, memo, useState, useRef, useEffect } from "react";
+import { useMemo, memo, useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from "recharts";
@@ -12,6 +12,35 @@ const PUT_GREEN = "#16A34A";
 const PUT_LIGHT = "#86EFAC";
 const CALL_RED = "#DC2626";
 const CALL_LIGHT = "#FCA5A5";
+
+// Keep position P&L popovers inside the chart and use the side with room.
+export function getPositionMarkTooltipPosition({
+  anchorX,
+  anchorY,
+  markerHeight = 16,
+  tooltipWidth,
+  tooltipHeight,
+  containerWidth,
+  containerHeight,
+}) {
+  const gutter = 8;
+  const gap = 6;
+  const availableWidth = Math.max(0, containerWidth - gutter * 2);
+  const measuredWidth = Math.min(tooltipWidth, availableWidth);
+  const maxLeft = Math.max(gutter, containerWidth - measuredWidth - gutter);
+  const left = Math.min(Math.max(anchorX - measuredWidth / 2, gutter), maxLeft);
+  const maxTop = Math.max(gutter, containerHeight - tooltipHeight - gutter);
+  const aboveTop = anchorY - tooltipHeight - gap;
+  const belowTop = anchorY + markerHeight + gap;
+
+  if (aboveTop >= gutter) return { left, top: aboveTop, placement: "above" };
+  if (belowTop <= maxTop) return { left, top: belowTop, placement: "below" };
+  return {
+    left,
+    top: Math.min(Math.max(aboveTop, gutter), maxTop),
+    placement: "above",
+  };
+}
 
 function formatOI(v) {
   if (v == null) return "—";
@@ -37,6 +66,9 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
   spotPriceRef.current = spotPrice;
   const [book, setBook] = useState(() => readPositionsBook());
   const [hoverMark, setHoverMark] = useState(null);
+  const [positionMarkPinned, setPositionMarkPinned] = useState(false);
+  const [positionMarkTooltip, setPositionMarkTooltip] = useState(null);
+  const positionMarkTooltipRef = useRef(null);
   const [, setClockTick] = useState(0);
   useEffect(() => subscribePositionsBook(setBook), []);
   useEffect(() => {
@@ -51,6 +83,48 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
     if (!book || book.kite_connected === false || book.token_issue) return [];
     return openOiMarks(book?.positions, indexName, chartExpiry);
   }, [book, indexName, chartExpiry]);
+  const activeHoverMark = hoverMark
+    ? posMarks.find((mark) => mark.strike === hoverMark.strike && mark.side === hoverMark.side)
+    : null;
+  useLayoutEffect(() => {
+    if (!hoverMark || !activeHoverMark) {
+      setPositionMarkTooltip(null);
+      return undefined;
+    }
+
+    const wrapper = wrapRef.current;
+    const tooltip = positionMarkTooltipRef.current;
+    if (!wrapper || !tooltip) return undefined;
+
+    const placeTooltip = () => {
+      const wrapperRect = wrapper.getBoundingClientRect();
+      const tooltipRect = tooltip.getBoundingClientRect();
+      const next = getPositionMarkTooltipPosition({
+        anchorX: Number.isFinite(hoverMark.left) ? hoverMark.left : wrapperRect.width / 2,
+        anchorY: Number.isFinite(hoverMark.top) ? hoverMark.top : 12,
+        markerHeight: hoverMark.markerHeight || 16,
+        tooltipWidth: tooltipRect.width,
+        tooltipHeight: tooltipRect.height,
+        containerWidth: wrapperRect.width,
+        containerHeight: wrapperRect.height,
+      });
+      setPositionMarkTooltip((current) => (
+        current
+        && current.left === next.left
+        && current.top === next.top
+        && current.placement === next.placement
+          ? current
+          : next
+      ));
+    };
+
+    placeTooltip();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(placeTooltip);
+    observer.observe(wrapper);
+    observer.observe(tooltip);
+    return () => observer.disconnect();
+  }, [hoverMark, activeHoverMark]);
   const markByStrike = useMemo(() => {
     const pe = new Map();
     const ce = new Map();
@@ -129,13 +203,80 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
   const [touchTooltip, setTouchTooltip] = useState(false);
   const pressOrigin = useRef({ x: 0, y: 0 });
   const wrapRef = useRef(null);
+  const [chartInitialDimension, setChartInitialDimension] = useState(null);
   const dataRef = useRef(data);
   dataRef.current = data;
+  useLayoutEffect(() => {
+    if (!data.length) {
+      setChartInitialDimension(null);
+      return undefined;
+    }
+
+    const container = wrapRef.current;
+    if (!container) return undefined;
+
+    // Recharts starts at -1 by default; seed it from the real box before mounting the chart.
+    const setMeasuredDimension = (width, height) => {
+      if (width <= 0 || height <= 0) return false;
+      setChartInitialDimension({ width: Math.round(width), height: Math.round(height) });
+      return true;
+    };
+    const rect = container.getBoundingClientRect();
+    if (setMeasuredDimension(rect.width, rect.height)) return undefined;
+    if (typeof ResizeObserver === "undefined") return undefined;
+
+    const observer = new ResizeObserver(([entry]) => {
+      if (setMeasuredDimension(entry.contentRect.width, entry.contentRect.height)) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [data.length]);
+  useEffect(() => {
+    if (!positionMarkPinned) return undefined;
+    const closeOutsideChart = (event) => {
+      if (!wrapRef.current?.contains(event.target)) {
+        setPositionMarkPinned(false);
+        setHoverMark(null);
+      }
+    };
+    document.addEventListener("pointerdown", closeOutsideChart);
+    return () => document.removeEventListener("pointerdown", closeOutsideChart);
+  }, [positionMarkPinned]);
+  const showPositionMark = useCallback((mark) => {
+    if (!positionMarkPinned) setHoverMark(mark);
+  }, [positionMarkPinned]);
+  const clearPositionMark = useCallback(() => {
+    if (!positionMarkPinned) setHoverMark(null);
+  }, [positionMarkPinned]);
+  const pinPositionMark = useCallback((mark) => {
+    setHoverMark(mark);
+    setPositionMarkPinned(true);
+  }, []);
+  const dismissPositionMark = useCallback(() => {
+    setHoverMark(null);
+    setPositionMarkPinned(false);
+  }, []);
   const markShape = useMemo(() => {
     const make = (segment, side) => (props) => (
       <g>
         <BarSeg {...props} />
-        <PosMark {...props} segment={segment} side={side} showOI={showOI} compact={compact} spotPriceRef={spotPriceRef} showGlow={showGlow} positionMarkGlowPct={positionMarkGlowPct} wrapRef={wrapRef} dataRef={dataRef} onHover={setHoverMark} />
+        <PosMark
+          {...props}
+          segment={segment}
+          side={side}
+          showOI={showOI}
+          compact={compact}
+          spotPriceRef={spotPriceRef}
+          showGlow={showGlow}
+          positionMarkGlowPct={positionMarkGlowPct}
+          wrapRef={wrapRef}
+          dataRef={dataRef}
+          onHover={showPositionMark}
+          onPin={pinPositionMark}
+          onDismiss={clearPositionMark}
+        />
       </g>
     );
     return {
@@ -148,7 +289,7 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
       ce_down: make("ce_down", "CE"),
       ce_delta: make("ce_delta", "CE"),
     };
-  }, [showOI, compact, showGlow, positionMarkGlowPct]);
+  }, [showOI, compact, showGlow, positionMarkGlowPct, showPositionMark, pinPositionMark, clearPositionMark]);
 
   if (!data.length) {
     return (
@@ -208,16 +349,17 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
         className={`w-full ${chartH} touch-manipulation relative overflow-visible`}
         onPointerDown={(e) => {
           onChartPointerDown(e);
-          if (compact && !e.target.closest?.("[data-testid^='oi-pos-mark-']")) setHoverMark(null);
+          if (!e.target.closest?.("[data-testid^='oi-pos-mark-']")) dismissPositionMark();
         }}
         onPointerMove={onChartPointerMove}
         onPointerUp={endPressHold}
         onPointerCancel={endPressHold}
         onPointerLeave={() => { endPressHold(); }}
-        onMouseLeave={() => setHoverMark(null)}
+        onMouseLeave={clearPositionMark}
         onLostPointerCapture={endPressHold}
       >
-        <ResponsiveContainer width="100%" height="100%" debounce={50}>
+        {chartInitialDimension && (
+        <ResponsiveContainer width="100%" height="100%" debounce={50} initialDimension={chartInitialDimension}>
           <BarChart
             key={chartKey || undefined}
             data={data}
@@ -345,21 +487,41 @@ export default memo(function OIChart({ current, previous, mode, atm, showOI = tr
             )}
           </BarChart>
         </ResponsiveContainer>
-        {hoverMark ? (
+        )}
+        {hoverMark && activeHoverMark ? (
           <div
-            className="pointer-events-none absolute z-40 min-w-[9.5rem] -translate-x-1/2 -translate-y-full rounded-md border px-2.5 py-1.5 shadow-lg"
+            ref={positionMarkTooltipRef}
+            className="pointer-events-none absolute z-40 min-w-[9.5rem] max-w-[calc(100vw-1rem)] rounded-md border px-2.5 py-1.5 shadow-lg"
             style={{
-              left: hoverMark.left ?? "50%",
-              top: Math.max(10, (hoverMark.top ?? 12) - 6),
-              background: hoverMark.pnl >= 0 ? "#ECFDF5" : "#FEF2F2",
-              borderColor: hoverMark.pnl >= 0 ? "#6EE7B7" : "#FECACA",
+              left: `${positionMarkTooltip?.left ?? Math.max(8, hoverMark.left ?? 8)}px`,
+              top: `${positionMarkTooltip?.top ?? Math.max(8, (hoverMark.top ?? 12) - 6)}px`,
+              background: activeHoverMark.pnl >= 0 ? "#ECFDF5" : "#FEF2F2",
+              borderColor: activeHoverMark.pnl >= 0 ? "#6EE7B7" : "#FECACA",
+              pointerEvents: positionMarkPinned ? "auto" : "none",
             }}
+            data-placement={positionMarkTooltip?.placement || "above"}
             data-testid="oi-pos-mark-hover"
           >
-            <div className="font-mono-data text-[10px] font-semibold text-slate-700">{hoverMark.strike} {hoverMark.side}</div>
-            <div className="text-[11px] text-slate-800">{formatMarkHover(hoverMark).split(" · ")[0]}</div>
-            <div className={`text-[12px] font-semibold tabular-nums ${hoverMark.pnl >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
-              {formatMarkHover(hoverMark).split(" · ")[1] || ""}
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-mono-data text-[10px] font-semibold text-slate-700">{activeHoverMark.strike} {activeHoverMark.side}</div>
+              {positionMarkPinned ? (
+                <button
+                  type="button"
+                  aria-label="Close position P&L"
+                  data-testid="oi-pos-mark-dismiss"
+                  className="-mr-1 -mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-sm leading-none text-slate-500 hover:bg-black/5 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    dismissPositionMark();
+                  }}
+                >
+                  ×
+                </button>
+              ) : null}
+            </div>
+            <div className="text-[11px] text-slate-800">{formatMarkHover(activeHoverMark).split(" · ")[0]}</div>
+            <div className={`text-[12px] font-semibold tabular-nums ${activeHoverMark.pnl >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+              {formatMarkHover(activeHoverMark).split(" · ")[1] || ""}
             </div>
           </div>
         ) : null}
@@ -417,10 +579,11 @@ function pinHover(wrapRef, el, mark, onHover) {
     ...mark,
     left: br.left - wr.left + br.width / 2,
     top: br.top - wr.top,
+    markerHeight: br.height,
   });
 }
 
-function PosMark({ x, y, width, height, payload, index, segment, side, showOI, compact, spotPriceRef, showGlow, positionMarkGlowPct, wrapRef, onHover, dataRef }) {
+function PosMark({ x, y, width, height, payload, index, segment, side, showOI, compact, spotPriceRef, showGlow, positionMarkGlowPct, wrapRef, onHover, onPin, onDismiss, dataRef }) {
   const row = payload || dataRef?.current?.[index];
   if (!row || x == null || y == null || !Number.isFinite(Number(x))) return null;
   const pos = side === "CE" ? row.ce_pos : row.pe_pos;
@@ -440,10 +603,23 @@ function PosMark({ x, y, width, height, payload, index, segment, side, showOI, c
   return (
     <g
       data-testid={`oi-pos-mark-${pos.side}-${pos.strike}`}
+      role="button"
+      tabIndex={0}
+      aria-label={`${pos.strike} ${pos.side}, ${formatMarkHover(pos)}`}
       style={{ pointerEvents: "auto", cursor: "pointer" }}
+      onMouseEnter={(e) => pinHover(wrapRef, e.currentTarget, pos, onHover)}
+      onMouseLeave={onDismiss}
+      onFocus={(e) => pinHover(wrapRef, e.currentTarget, pos, onHover)}
+      onBlur={onDismiss}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          pinHover(wrapRef, e.currentTarget, pos, onPin);
+        }
+      }}
       onClick={(e) => {
         e.stopPropagation();
-        pinHover(wrapRef, e.currentTarget, pos, onHover);
+        pinHover(wrapRef, e.currentTarget, pos, onPin);
       }}
     >
       <circle cx={cx} cy={cy} r={r + (compact ? 3 : 2)} fill="transparent" />

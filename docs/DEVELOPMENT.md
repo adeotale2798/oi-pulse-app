@@ -12,8 +12,30 @@ updates, and shipping steps for every AI or human agent.
 Dashboard tabs have no always-visible close control. On desktop, right-click a
 tab or focus it and press **Shift+F10** to open its page options; on touch
 screens, long-press the tab. Choose **Hide** to remove it from the current
-dashboard layout. The trailing **+** menu restores hidden pages. Keep this
-interaction available in both desktop and mobile tab bars.
+dashboard layout. The trailing **+** control restores hidden pages. On phones,
+the restore and Events controls share a more translucent dock over the scrolling
+tabs. It rounds only at the restore-button end and reaches the screen's right
+edge, letting the next page peek through; tabs still scroll fully into view.
+The Events chevron points down when tiles are hidden and up when they are open.
+Keep both actions available.
+
+On phones, the sticky quote row pairs the existing GIFT NIFTY quote with NIFTY
+when the full index cards are shown, with a session-status dot matching the
+desktop GIFT indicator. On scroll, it hides GIFT NIFTY and keeps current prices
+visible for all enabled indices. The paired GIFT quote uses the same stacked
+label, price, and daily-change typography as the NIFTY and SENSEX cards.
+
+On phones, the OI Change toolbar keeps the heading prominent and the Show OI
+switch in a compact outlined control. Call OI and Put OI summaries use separate
+rows, with each label, side-colored value, and compact percentage aligned on one
+line. Its title mark matches the shared 20px page-title mark used elsewhere.
+Timeframe choices use compact minute labels in a three-column grid, with
+hour labels unchanged and the two-hour option hidden on phones; wider screens
+retain every option in the inline pill row. Tapping or focusing a timeframe
+keeps it below the sticky session-bias strip rather than obscuring the choice.
+
+The phone OI chart keeps position P&L tooltips inside the chart bounds so edge
+strikes remain readable without changing broker-book P&L values.
 
 ### Events calendar
 

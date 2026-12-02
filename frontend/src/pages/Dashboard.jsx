@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Header from "@/components/Header";
 import Sidebar from "@/components/Sidebar";
 import OIChart from "@/components/OIChart";
-import OiChangeSummary from "@/components/OiChangeSummary";
+import OiChangeSummary, { OiChangeValues } from "@/components/OiChangeSummary";
 import TimeframePills from "@/components/TimeframePills";
 import AlertsPanel from "@/components/AlertsPanel";
 import SuggestionBox from "@/components/SuggestionBox";
@@ -585,6 +585,7 @@ export default function Dashboard({ demoMode = false }) {
   const activeIndexRef = useRef(activeIndex);
   const [liveSpotPrices, setLiveSpotPrices] = useState({});
   const [tickerQuotes, setTickerQuotes] = useState({});
+  const [giftNiftyQuote, setGiftNiftyQuote] = useState(null);
   const [casIepCfg, setCasIepCfg] = useState({
     enabled: true,
     force: false,
@@ -2805,6 +2806,7 @@ export default function Dashboard({ demoMode = false }) {
     <MobileIndexTicker
       activeIndex={activeIndex}
       onSelectIndex={setActiveIndex}
+      onGiftNiftyQuote={setGiftNiftyQuote}
       spotPrices={liveSpotPrices}
       tickers={Object.values(tickerQuotes)}
       indices={enabledIndices.length ? enabledIndices : INDICES}
@@ -3008,6 +3010,7 @@ export default function Dashboard({ demoMode = false }) {
               onSelectIndex={setActiveIndex}
               spotPrices={liveSpotPrices}
               indexQuotes={mobileIndexQuotes}
+              giftNiftyQuote={giftNiftyQuote}
               tabs={dashboardTabs}
               activeTab={activeTab}
               onChangeTab={(id) => {
@@ -3202,43 +3205,58 @@ export default function Dashboard({ demoMode = false }) {
                 >
                   {(tabOn("oi-change")) && (
                     <TabsContent value="oi-change" className="mt-0">
-                      <div className="flex items-center justify-between mb-2 sm:mb-3 gap-2 sm:gap-3 flex-wrap">
-                      <div className="flex items-center gap-x-3 gap-y-1.5 sm:gap-4 flex-wrap min-w-0">
+                      <div className="flex items-center justify-between mb-2 sm:mb-3 gap-x-1.5 md:gap-x-3 gap-y-2 flex-wrap md:flex-nowrap">
+                      <div
+                        className="flex min-w-0 w-full flex-nowrap items-center gap-x-1.5 md:w-auto md:flex-wrap md:gap-x-3 md:gap-y-1.5"
+                        data-testid="oi-change-mobile-toolbar"
+                      >
                         <PageBrandTitle
-                          title={`OI Change on ${formatDayLabel(current?.timestamp)}`}
+                          className="!gap-1 min-w-0 flex-1"
+                          titleClassName="text-sm font-bold text-slate-900 whitespace-nowrap md:text-sm md:whitespace-normal"
+                          title={(
+                            <>
+                              <span className="md:hidden">OI Change</span>
+                              <span className="hidden md:inline">{`OI Change on ${formatDayLabel(current?.timestamp)}`}</span>
+                            </>
+                          )}
                           testId="oi-change-page-title"
                         />
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <button
-                              data-testid="btn-how-to-read"
-                              className="text-[11px] sm:text-xs text-sky-600 hover:text-sky-700 hover:underline flex items-center gap-1"
-                            >
-                              <HelpCircle className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
-                              How to read this?
-                            </button>
-                          </PopoverTrigger>
-                          <PopoverContent align="start" className="w-80 text-xs text-slate-700 space-y-2">
-                            <div className="font-semibold text-slate-900 text-sm">How to read this chart</div>
-                            <p>
-                              Each strike shows two grouped bars — <span className="text-emerald-600 font-semibold">Put OI</span> on the left and <span className="text-rose-600 font-semibold">Call OI</span> on the right.
-                            </p>
-                            <ul className="space-y-1 pl-3 list-disc">
-                              <li><span className="font-semibold">Solid</span> segment = OI at the start of the window</li>
-                              <li><span className="font-semibold">Diagonal-striped</span> top = <span className="text-emerald-700">Increase</span> in OI (fresh writers)</li>
-                              <li><span className="font-semibold">Outlined</span> top = <span className="text-slate-700">Decrease</span> (writers unwound)</li>
-                            </ul>
-                            <p className="text-slate-500">
-                              Hover a strike to see the exact OI at both timestamps and the change.
-                            </p>
-                          </PopoverContent>
-                        </Popover>
-                        <label className="inline-flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs text-slate-700">
+                        <div className="hidden md:block">
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button
+                                data-testid="btn-how-to-read"
+                                className="text-[11px] sm:text-xs text-sky-600 hover:text-sky-700 hover:underline flex items-center gap-1"
+                              >
+                                <HelpCircle className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                                How to read this?
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverContent align="start" className="w-80 text-xs text-slate-700 space-y-2">
+                              <div className="font-semibold text-slate-900 text-sm">How to read this chart</div>
+                              <p>
+                                Each strike shows two grouped bars — <span className="text-emerald-600 font-semibold">Put OI</span> on the left and <span className="text-rose-600 font-semibold">Call OI</span> on the right.
+                              </p>
+                              <ul className="space-y-1 pl-3 list-disc">
+                                <li><span className="font-semibold">Solid</span> segment = OI at the start of the window</li>
+                                <li><span className="font-semibold">Diagonal-striped</span> top = <span className="text-emerald-700">Increase</span> in OI</li>
+                                <li><span className="font-semibold">Outlined</span> top = <span className="text-slate-700">Decrease</span></li>
+                              </ul>
+                              <p className="text-slate-500">
+                                Bars compare the selected time window. With Show OI on, total height is the larger start/end OI; the striped or outlined cap marks the change. Turn it off to show only signed change around zero.
+                              </p>
+                              <p className="text-slate-500">
+                                Hover a strike to see exact OI at both timestamps and the change.
+                              </p>
+                            </PopoverContent>
+                          </Popover>
+                        </div>
+                        <label className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-1.5 py-1 text-[10px] font-medium text-slate-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-slate-200 md:gap-1.5 md:px-2 md:text-xs">
                           <Switch
                             data-testid="switch-show-oi"
                             checked={showOI}
                             onCheckedChange={setShowOI}
-                            className="data-[state=checked]:bg-sky-500"
+                            className="h-4 w-7 border border-slate-300 bg-slate-300 shadow-none focus-visible:ring-sky-500 data-[state=checked]:border-sky-500 data-[state=checked]:bg-sky-500 data-[state=unchecked]:bg-slate-300 dark:border-slate-600 dark:data-[state=unchecked]:bg-slate-600 md:h-5 md:w-9 [&>span]:h-3 [&>span]:w-3 [&>span[data-state=checked]]:translate-x-3 [&>span[data-state=unchecked]]:translate-x-0 md:[&>span]:h-4 md:[&>span]:w-4 md:[&>span[data-state=checked]]:translate-x-4 md:[&>span[data-state=unchecked]]:translate-x-0"
                           />
                           <span>Show OI</span>
                         </label>
@@ -3246,7 +3264,7 @@ export default function Dashboard({ demoMode = false }) {
                           <PopoverTrigger asChild>
                             <button
                               data-testid="btn-gex-levels-desktop"
-                              className="hidden sm:inline-flex text-xs items-center gap-1.5 text-violet-600 hover:text-violet-700 hover:underline disabled:opacity-60 disabled:no-underline"
+                              className="hidden md:inline-flex text-xs items-center gap-1.5 text-violet-600 hover:text-violet-700 hover:underline disabled:opacity-60 disabled:no-underline"
                               disabled={!gexToday}
                             >
                               <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-violet-100 text-violet-700 font-bold text-[10px]">Γ</span>
@@ -3275,12 +3293,15 @@ export default function Dashboard({ demoMode = false }) {
                           <button
                             type="button"
                             data-testid="btn-gex-levels"
-                            className="sm:hidden inline-flex min-h-7 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 text-[11px] font-semibold text-violet-800 active:bg-violet-100"
+                            className="inline-flex h-6 min-w-0 shrink-0 items-center gap-0.5 rounded-lg border border-violet-200 bg-violet-50 px-1.5 text-[10px] font-semibold text-violet-800 transition-colors active:bg-violet-100 md:hidden"
                             onClick={() => setGexGuideOpen(true)}
+                            title={`GEX guide · ${activeIndex} · ${formatGexExposure(gexToday.gexLakhCrorePer1Pct)}`}
                           >
-                            <span aria-hidden="true">Γ</span>
+                            <span className="text-[9px]" aria-hidden="true">Γ</span>
                             <span>GEX</span>
-                            <span className="tabular-nums">{formatGexExposure(gexToday.gexLakhCrorePer1Pct)}</span>
+                            <span className="max-w-[4.25rem] truncate text-[9px] tabular-nums">
+                              {formatGexExposure(gexToday.gexLakhCrorePer1Pct)}
+                            </span>
                           </button>
                         )}
                         {/* A bottom sheet avoids the chart-overlapping, anchor-positioned phone popover. */}
@@ -3303,7 +3324,7 @@ export default function Dashboard({ demoMode = false }) {
                         <button
                           data-testid="btn-replay-change"
                           onClick={() => setReplayOpen((v) => !v)}
-                          className={`text-[11px] sm:text-xs flex items-center gap-1 hover:underline ${
+                          className={`hidden sm:flex text-[11px] sm:text-xs items-center gap-1 hover:underline ${
                             replayOpen ? "text-sky-700 font-semibold" : "text-sky-600 hover:text-sky-700"
                           }`}
                         >
@@ -3313,49 +3334,59 @@ export default function Dashboard({ demoMode = false }) {
                           </span>
                         </button>
                       </div>
-                      <div className="flex items-center justify-end gap-2">
-                        {lastPulledAt && (
-                          <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-slate-500 font-mono-data" data-testid="last-pulled">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Pulled {formatClock(lastPulledAt, true)}
-                          </span>
-                        )}
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <button
-                              type="button"
-                              className="inline-flex items-center gap-1 rounded-sm px-1.5 py-1 text-[11px] text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-                              data-testid="change-alert-threshold-wrapper"
-                              title="Toast when CE or PE OI change hits this percent"
-                            >
-                              <Bell className="w-3 h-3" />
-                              ≥{changeAlertPct}%
-                            </button>
-                          </PopoverTrigger>
-                          <PopoverContent align="end" className="w-48 p-3 space-y-1.5" data-testid="change-alert-threshold-menu">
-                            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">OI change toast</div>
-                            <label className="flex items-center gap-1.5 text-[12px] text-slate-700">
-                              <span>Alert on ≥</span>
-                              <input
-                                data-testid="change-alert-threshold"
-                                type="number"
-                                step="0.5"
-                                min="0.1"
-                                value={changeAlertPct}
-                                onChange={(e) => {
-                                  const v = parseFloat(e.target.value);
-                                  if (Number.isFinite(v) && v > 0) setChangeAlertPct(v);
-                                }}
-                                className="w-14 px-1 py-0.5 rounded border border-slate-200 bg-white font-mono-data text-right"
-                              />
-                              <span>%</span>
-                            </label>
-                          </PopoverContent>
-                        </Popover>
+                      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:w-auto sm:flex-1">
+                        <OiChangeValues
+                          summary={changeSummary}
+                          historyReady={historyReady}
+                          historyError={historyReadError}
+                          availableHistoryMin={availableHistoryMin}
+                          formatDelta={formatDelta}
+                          className="min-w-0"
+                        />
+                        <div className="flex shrink-0 items-center justify-end gap-2">
+                          {lastPulledAt && (
+                            <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-slate-500 font-mono-data" data-testid="last-pulled">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              Pulled {formatClock(lastPulledAt, true)}
+                            </span>
+                          )}
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-1 rounded-sm px-1.5 py-1 text-[11px] text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+                                data-testid="change-alert-threshold-wrapper"
+                                title="Toast when CE or PE OI change hits this percent"
+                              >
+                                <Bell className="w-3 h-3" />
+                                ≥{changeAlertPct}%
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-48 p-3 space-y-1.5" data-testid="change-alert-threshold-menu">
+                              <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">OI change toast</div>
+                              <label className="flex items-center gap-1.5 text-[12px] text-slate-700">
+                                <span>Alert on ≥</span>
+                                <input
+                                  data-testid="change-alert-threshold"
+                                  type="number"
+                                  step="0.5"
+                                  min="0.1"
+                                  value={changeAlertPct}
+                                  onChange={(e) => {
+                                    const v = parseFloat(e.target.value);
+                                    if (Number.isFinite(v) && v > 0) setChangeAlertPct(v);
+                                  }}
+                                  className="w-14 px-1 py-0.5 rounded border border-slate-200 bg-white font-mono-data text-right"
+                                />
+                                <span>%</span>
+                              </label>
+                            </PopoverContent>
+                          </Popover>
+                        </div>
                       </div>
                     </div>
                     {replayOpen && (
-                      <div className="mb-2">
+                      <div className="mb-2 hidden sm:block">
                         <ReplayScrubber
                           index={activeIndex}
                           minutes={180}
@@ -3397,13 +3428,35 @@ export default function Dashboard({ demoMode = false }) {
                       loading={oiLoading}
                       updating={oiLoading && !!current?.strikes?.length}
                     />
+                    <OiChangeSummary
+                      summary={changeSummary}
+                      historyReady={historyReady}
+                      historyError={historyReadError}
+                      availableHistoryMin={availableHistoryMin}
+                      timeframeLabel={timeframeLabel}
+                      timeframe={timeframe}
+                      onTimeframeChange={setTimeframe}
+                      windowStartLabel={windowStartLabel}
+                      windowEndLabel={formatClock(current?.timestamp, true) || formatClock(lastPulledAt, true) || "—"}
+                      index={activeIndex}
+                      expiry={selectedExpiry}
+                      pcr={current?.pcr}
+                      lastPullChange={lastPullChange}
+                      previousTimestamp={(replayFrame || previous)?.timestamp}
+                      currentTimestamp={current?.timestamp}
+                      formatDelta={formatDelta}
+                      formatClock={formatClock}
+                      formatDayLabel={formatDayLabel}
+                      previousPrice={(replayFrame || previous)?.price}
+                      currentPrice={current?.price}
+                    />
                     {marketIntel && (authState.is_admin ? (
                       <div
-                        className="relative z-0 mt-3 grid grid-cols-2 md:grid-cols-5 gap-2 text-[11px] font-mono-data"
+                        className="relative z-0 mt-3 grid grid-cols-2 md:grid-cols-5 gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] font-mono-data"
                         data-testid="market-intel"
                       >
                         <div
-                          className={`col-span-2 md:col-span-1 flex items-center gap-2 rounded-md px-3 py-2 border ${
+                          className={`col-span-2 flex min-w-0 items-center gap-1 rounded-md border px-2 py-1.5 sm:gap-1.5 sm:px-2.5 sm:py-2 md:col-span-1 ${
                             marketIntel.tone === "emerald"
                               ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                               : marketIntel.tone === "rose"
@@ -3412,14 +3465,14 @@ export default function Dashboard({ demoMode = false }) {
                           }`}
                           data-testid="market-verdict"
                         >
-                          <span className="uppercase tracking-widest text-[9px] opacity-70 flex items-center gap-1 font-semibold">
+                          <span className="flex shrink-0 items-center gap-0.5 text-[8px] font-semibold uppercase tracking-widest opacity-70 sm:gap-1 sm:text-[9px]">
                             Bias
                             <InfoTip testId="market-verdict-tip">
                               {biasGuide(marketIntel.score)}
                             </InfoTip>
                           </span>
-                          <span className="text-sm font-semibold" data-testid="market-verdict-label">{marketIntel.label}</span>
-                          <span className={`ml-auto text-[10px] tabular-nums ${marketIntel.score >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                          <span className="min-w-0 text-xs font-semibold sm:text-sm" data-testid="market-verdict-label">{marketIntel.label}</span>
+                          <span className={`ml-auto shrink-0 text-[9px] tabular-nums sm:text-[10px] ${marketIntel.score >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
                             {marketIntel.score >= 0 ? "+" : ""}{marketIntel.score}
                           </span>
                         </div>
@@ -3445,40 +3498,17 @@ export default function Dashboard({ demoMode = false }) {
                           tip={resistanceGuide()} />
                       </div>
                     ) : (
-                      <div className="relative z-0 mt-3 grid grid-cols-2 gap-2 text-[11px] font-mono-data" data-testid="market-intel-neutral">
-                        <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                      <div className="relative z-0 mt-3 grid grid-cols-2 gap-1.5 sm:gap-2 text-[11px] font-mono-data" data-testid="market-intel-neutral">
+                        <div className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 sm:px-3 sm:py-2">
                           <span className="block text-[9px] uppercase tracking-widest text-slate-500">PCR</span>
                           <span className="mt-1 block text-sm font-semibold text-slate-700">{marketIntel.pcr.toFixed(2)}</span>
                         </div>
-                        <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                        <div className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 sm:px-3 sm:py-2">
                           <span className="block text-[9px] uppercase tracking-widest text-slate-500">Max Pain</span>
                           <span className="mt-1 block text-sm font-semibold text-slate-700">{marketIntel.maxPain?.toLocaleString() || "—"}</span>
                         </div>
                       </div>
                     ))}
-                    {/* Keep the summed CE/PE measurements visible; the chart bars alone don't expose their net window change. */}
-                    <OiChangeSummary
-                      summary={changeSummary}
-                      historyReady={historyReady}
-                      historyError={historyReadError}
-                      timeframeLabel={timeframeLabel}
-                      timeframe={timeframe}
-                      onTimeframeChange={setTimeframe}
-                      windowStartLabel={windowStartLabel}
-                      windowEndLabel={formatClock(current?.timestamp, true) || formatClock(lastPulledAt, true) || "—"}
-                      index={activeIndex}
-                      expiry={selectedExpiry}
-                      pcr={current?.pcr}
-                      lastPullChange={lastPullChange}
-                      availableHistoryMin={availableHistoryMin}
-                      previousTimestamp={(replayFrame || previous)?.timestamp}
-                      currentTimestamp={current?.timestamp}
-                      formatDelta={formatDelta}
-                      formatClock={formatClock}
-                      formatDayLabel={formatDayLabel}
-                      previousPrice={(replayFrame || previous)?.price}
-                      currentPrice={current?.price}
-                    />
                     </div>
                   </TabsContent>
                 )}
@@ -4068,19 +4098,21 @@ function IntelCell({ label, value, hint, tone = "slate", tip }) {
         : "text-slate-800 dark:text-slate-100";
   return (
     <div
-      className="oi-insight-tile px-3 py-2.5 flex flex-col leading-tight"
+      className="oi-insight-tile min-w-0 flex flex-col gap-0.5 px-2 py-1.5 leading-tight sm:px-2.5 sm:py-2"
       data-testid={`intel-${label.toLowerCase().replace(/\s+/g, "-")}`}
     >
-      <span className="uppercase tracking-widest text-[9px] text-slate-400 flex items-center gap-1 font-semibold">
-        {label}
-        {tip && (
-          <InfoTip testId={`intel-${label.toLowerCase().replace(/\s+/g, "-")}-tip`}>
-            {tip}
-          </InfoTip>
-        )}
-      </span>
-      <span className={`text-base font-semibold tabular-nums tracking-tight mt-0.5 ${toneClass}`}>{value ?? "—"}</span>
-      {hint ? <span className="text-[10px] text-slate-500 truncate mt-0.5">{hint}</span> : null}
+      <div className="flex min-w-0 items-center justify-between gap-1">
+        <span className="flex min-w-0 items-center gap-0.5 truncate text-[8px] font-semibold uppercase tracking-widest text-slate-500 sm:gap-1 sm:text-[9px]">
+          <span className="truncate">{label}</span>
+          {tip && (
+            <InfoTip testId={`intel-${label.toLowerCase().replace(/\s+/g, "-")}-tip`}>
+              {tip}
+            </InfoTip>
+          )}
+        </span>
+        <span className={`shrink-0 text-xs font-semibold tabular-nums tracking-tight sm:text-sm ${toneClass}`}>{value ?? "—"}</span>
+      </div>
+      {hint ? <span className="truncate text-[9px] text-slate-500 sm:text-[10px]">{hint}</span> : null}
     </div>
   );
 }
