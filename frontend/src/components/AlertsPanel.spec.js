@@ -64,4 +64,39 @@ describe("AlertsPanel", () => {
     expect(markup).toContain("1,25,000 contracts · 3 min · ATM 25000");
     expect(markup).toContain("Price 25010.50");
   });
+
+  it("shows returned alerts from other indices by default", () => {
+    const markup = renderToStaticMarkup(
+      <AlertsPanel
+        activeIndex="SENSEX"
+        canClear={false}
+        alerts={[{
+          alert_id: "nifty-alert",
+          created_at: "2026-12-02T03:30:00.000Z",
+          index: "NIFTY",
+          direction: "Bullish pressure",
+          severity: "info",
+          price: 25000,
+          atm: 25000,
+          strikes: [],
+        }]}
+      />,
+    );
+
+    expect(markup).toContain("Bullish pressure");
+    expect(markup).not.toContain("No alerts for SENSEX yet.");
+  });
+
+  it("shows when the alerts request cannot refresh", () => {
+    const markup = renderToStaticMarkup(
+      <AlertsPanel
+        alerts={[]}
+        loadError="Alerts couldn't refresh. Automatic retry is active."
+        canClear={false}
+      />,
+    );
+
+    expect(markup).toContain('data-testid="alerts-load-error"');
+    expect(markup).toContain("Automatic retry is active.");
+  });
 });

@@ -41,6 +41,7 @@ export default function RightPanel({
   hideMarketIntel = false,
   // props for panel contents
   alerts,
+  alertsLoadError = null,
   onClearAlerts,
   canClearAlerts = true,
   activeIndex,
@@ -162,6 +163,7 @@ export default function RightPanel({
           {selectedView === "alerts" && (
             <AlertsPanel
               alerts={alerts}
+              loadError={alertsLoadError}
               onClear={onClearAlerts}
               activeIndex={activeIndex}
               canClear={canClearAlerts}

@@ -3814,7 +3814,7 @@ async def get_alerts(
     Filtered to the current admin alert-focus indices when set.
     """
     if db is None or not hasattr(db, "alerts"):
-        return {"alerts": []}
+        raise HTTPException(503, "Alerts temporarily unavailable")
 
     member_sess = None if await _is_admin_request(request) else await _member_session_from_request(request)
     prefs = None
@@ -3860,9 +3860,9 @@ async def get_alerts(
             {"_id": 1, "index": 1, "created_at": 1, "price": 1, "atm": 1,
              "direction": 1, "severity": 1, "strikes": 1, "message": 1},
         ).sort("created_at", -1).to_list(length=500 if prefs else limit)
-    except Exception:
-        logger.warning("alerts query failed; returning empty list", exc_info=True)
-        docs = []
+    except Exception as exc:
+        logger.warning("alerts query failed (%s)", type(exc).__name__, exc_info=True)
+        raise HTTPException(503, "Alerts temporarily unavailable") from exc
 
     if prefs:
         if db is None:

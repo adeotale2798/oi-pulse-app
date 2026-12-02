@@ -4,6 +4,16 @@
  */
 export const RELEASE_NOTES = [
   {
+    version: "24.75",
+    date: "2026-12-02",
+    user: [
+      "The Alerts inbox now shows all server-approved index alerts by default and tells you when it cannot refresh.",
+    ],
+    admin: [
+      "Alert-store read failures return HTTP 503 instead of an empty success; the dashboard surfaces automatic refresh failures and continues polling.",
+    ],
+  },
+  {
     version: "24.74",
     date: "2026-12-01",
     user: [

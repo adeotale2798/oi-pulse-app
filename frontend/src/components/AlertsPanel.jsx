@@ -19,6 +19,7 @@ function formatTime(iso) {
 
 export default function AlertsPanel({
   alerts,
+  loadError = null,
   onClear,
   activeIndex,
   showAll: showAllProp,
@@ -27,9 +28,9 @@ export default function AlertsPanel({
   embed = false,
   onOpenTelegramPrefs,
 }) {
-  const [localShowAll, setLocalShowAll] = useState(false);
-  // If parent passes an activeIndex, filter to that index by default; the user
-  // can flip a small toggle to view alerts for other indices too.
+  const [localShowAll, setLocalShowAll] = useState(true);
+  // The API already scopes alerts by role and preferences; keep its returned
+  // indices visible unless the user explicitly narrows the panel.
   const filterEnabled = !!activeIndex && !localShowAll && !showAllProp;
   const filtered = useMemo(() => {
     if (!filterEnabled) return alerts;
@@ -175,6 +176,16 @@ export default function AlertsPanel({
           Phone alerts when Chrome is closed: use <b>Telegram</b>. Browser banners only fire while this tab is open. iOS needs the site on the Home Screen for any browser push.
         </p>
       )}
+      {loadError ? (
+        <p
+          className="px-3 py-2 text-[11px] text-rose-700 border-b border-rose-100 bg-rose-50 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200"
+          role="status"
+          aria-live="polite"
+          data-testid="alerts-load-error"
+        >
+          {loadError}
+        </p>
+      ) : null}
       {embed ? list : (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
           {list}

@@ -1,5 +1,9 @@
 # Changelog
 
+## V24.75 — 2026-12-02
+
+Make the Alerts inbox show all server-approved index alerts by default, while retaining the active-index filter as an option. Surface refresh failures in the inbox and return an explicit API error when alert storage cannot be read, instead of presenting the failure as “No alerts yet.”
+
 ## V24.74 — 2026-12-01
 
 Fix the Overnight Gap Brief requesting session OI for disabled indices. The brief now checks evidence only for enabled desk indices, so unavailable snapshots for an index that is not on the desk no longer hide valid OI from the active indices.

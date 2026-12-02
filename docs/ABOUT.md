@@ -264,7 +264,7 @@ turns it back on.
 | GET | `/oi/{index}/change` | Current vs N-minutes-ago + multi-window deltas (desk user; page visibility and plan entitlement enforced) |
 | GET | `/history/{index}` | Snapshot timeline for Replay (desk user; page visibility and plan entitlement enforced) |
 | GET | `/expiries/{index}` / POST | Expiry list + selection (GET requires desk access; POST is Admin-only) |
-| GET | `/alerts` | Authenticated admin or approved guest reversal alerts (session-scoped; prior days purged at new open) |
+| GET | `/alerts` | Authenticated admin or approved guest reversal alerts (session-scoped; prior days purged at new open); alert-store failures return 503 rather than an empty success |
 | DELETE | `/alerts` | Admin-only: clear shared reversal alerts |
 | GET | `/tickers` | Index LTP / prev close cards with generic freshness indicators |
 | GET | `/tickers/extras` | India VIX, GIFT NIFTY, and session windows without provider identifiers |

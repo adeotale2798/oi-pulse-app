@@ -83,7 +83,7 @@ def test_mode_endpoint_accepts_valid_and_rejects_invalid(monkeypatch):
         server.app.dependency_overrides.pop(server.require_admin, None)
 
 
-def test_get_alerts_returns_empty_list_when_mongo_is_unreachable(monkeypatch):
+def test_get_alerts_returns_service_unavailable_when_mongo_is_unreachable(monkeypatch):
     class FailingAlertsCollection:
         def find(self, *args, **kwargs):
             raise RuntimeError("SSL handshake failed")
@@ -95,8 +95,8 @@ def test_get_alerts_returns_empty_list_when_mongo_is_unreachable(monkeypatch):
 
     client = _desk_user_client()
     r = client.get("/api/alerts", params={"limit": 10})
-    assert r.status_code == 200
-    assert r.json() == {"alerts": []}
+    assert r.status_code == 503
+    assert r.json() == {"detail": "Alerts temporarily unavailable"}
 
 
 @pytest.mark.parametrize("path", ["/api/alerts", "/api/membership/alerts"])
